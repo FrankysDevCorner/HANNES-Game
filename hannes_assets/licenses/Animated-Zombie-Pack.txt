@@ -1,0 +1,6 @@
+Animated Zombie Pack by Quaternius (January 2018)
+Source: https://quaternius.com/packs/animatedzombie.html
+Publisher's page identifies the two-model animated pack as CC0, with FBX,
+OBJ and Blend formats. The supplied archive has no separate license file.
+License: CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
+https://creativecommons.org/publicdomain/zero/1.0/
