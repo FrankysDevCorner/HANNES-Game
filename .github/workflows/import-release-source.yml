@@ -1,0 +1,28 @@
+name: Import verified Game release source
+on:
+  push:
+    branches: ['release/0.60.0']
+    paths: ['.github/workflows/import-release-source.yml']
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and verify the prepared release archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/octet-stream' repos/$GITHUB_REPOSITORY/releases/assets/958613237 > "$RUNNER_TEMP/source.zip"
+          echo '1b36debef6cdd853c05c21ca28097f9e948e04abde3ecb4a986567ff9baca5b5  '"$RUNNER_TEMP/source.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/source"
+          test -f "$RUNNER_TEMP/source/game/project.godot"
+          rsync -a --delete --exclude=/.git/ --exclude=/.github/workflows/ "$RUNNER_TEMP/source/game/" ./
+          git add -A
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'HANNES Game 0.60.0 - initial public preview'
+          git push origin HEAD:refs/heads/release/0.60.0
