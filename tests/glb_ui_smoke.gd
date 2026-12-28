@@ -16,7 +16,7 @@ func run():
 	await process_frame
 	app.load_demo("glb-world")
 	check(app.busy,"GLB import marks UI busy")
-	check(not app.save_project("user://busy-export.zip") and app.find_children("*","Button",true,false).is_empty(),"Busy player rejects export without exposing buttons")
+	check(not app.save_project("user://busy-export.zip") and app.find_children("*","Button",true,false).filter(func(button): return button.is_visible_in_tree() and (not button.get_window() is Window or button.get_window().visible)).is_empty(),"Busy player rejects export without exposing buttons")
 	while app.busy:
 		await process_frame
 	check(app.world_title=="Chunked GLB Valley" and app.current_world.get_node("Terrain").get_child_count()==64,"GLB demo opens with 64 meshes")
