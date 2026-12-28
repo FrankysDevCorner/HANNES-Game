@@ -287,7 +287,7 @@ with tempfile.TemporaryDirectory(prefix='hannes-r32-environment-') as name:
         with zipfile.ZipFile(temp/(mode+'.zip')) as z:
             assert 'world.scn' in z.namelist()
             assert not any(n.startswith('hannes_environment/') for n in z.namelist())
-            assert b'environment and sky texture are embedded' in z.read('README.md')
+            assert b'All material textures, skies and enabled audio are embedded' in z.read('README.md')
             z.extractall(standalone)
         shutil.copy(root/'tests'/script,standalone/'verify.gd')
         run(['--editor','--import','--quit'],project=standalone)
@@ -305,7 +305,7 @@ with tempfile.TemporaryDirectory(prefix='hannes-r33-mode-atmospheres-') as name:
         with zipfile.ZipFile(temp/(mode+'.zip')) as z:
             assert 'world.scn' in z.namelist()
             assert not any(n.startswith('hannes_environment/') for n in z.namelist())
-            assert b'environment and sky texture are embedded' in z.read('README.md')
+            assert b'All material textures, skies and enabled audio are embedded' in z.read('README.md')
             z.extractall(standalone)
         shutil.copy(root/'tests'/script,standalone/'verify.gd')
         run(['--editor','--import','--quit'],project=standalone)
@@ -323,7 +323,7 @@ with tempfile.TemporaryDirectory(prefix='hannes-r34-audio-studio-') as name:
         with zipfile.ZipFile(temp/(mode+'.zip')) as z:
             assert 'world.scn' in z.namelist()
             assert not any(n.startswith('hannes_audio/') or 'audio_mixer.gd' in n for n in z.namelist())
-            assert b'Ambient audio players and their loop resources' in z.read('README.md')
+            assert b'All material textures, skies and enabled audio are embedded' in z.read('README.md')
             z.extractall(standalone)
         shutil.copy(root/'tests'/script,standalone/'verify.gd')
         run(['--editor','--import','--quit'],project=standalone)
