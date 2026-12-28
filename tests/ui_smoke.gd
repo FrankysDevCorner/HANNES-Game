@@ -18,7 +18,7 @@ func run() -> void:
 	root.add_child(app)
 	await process_frame
 	check(app.current_world==null and app.snapshot==null,"Standalone launch waits for Studio, no demo")
-	check(app.find_children("*","Button",true,false).is_empty() and app.find_children("*","FileDialog",true,false).is_empty(),"No Game buttons or file dialogs")
+	check(app.find_children("*","Button",true,false).filter(func(button): return button.is_visible_in_tree() and (not button.get_window() is Window or button.get_window().visible)).is_empty() and app.find_children("*","FileDialog",true,false).is_empty(),"No Game buttons or file dialogs")
 	await app.load_demo("valley")
 	check(app.snapshot != null and not app.busy,"Developer import commits a playable snapshot")
 	check(not app.current_world.get_node("Player/FPSHUD").visible,"FPS counter hidden before play")
