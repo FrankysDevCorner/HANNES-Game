@@ -115,7 +115,7 @@ func run()->void:
 	editor.show_vegetation(true)
 	await process_frame
 	await process_frame
-	check(editor.vegetation_panel.coverage_label.visible and editor.vegetation_panel.coverage_label.text.contains("grass grid") and editor.dock.get_global_rect().encloses(editor.vegetation_panel.coverage_label.get_global_rect()),"honest committed density feedback fits inspector")
+	check(editor.vegetation_panel.coverage_label.visible and editor.vegetation_panel.coverage_label.text.contains("vegetation budget ×4.0") and editor.vegetation_panel.coverage_label.tooltip_text.contains("Grid spacing is not the final gap") and editor.dock.get_global_rect().encloses(editor.vegetation_panel.coverage_label.get_global_rect()),"honest committed density feedback fits inspector")
 	app.close_asset_panel()
 	await process_frame
 	var baked:=render.duplicate(true)
