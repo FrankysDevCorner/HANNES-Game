@@ -1,0 +1,40 @@
+{
+  "format": "hannes-asset-pack",
+  "version": 1,
+  "id": "my-theme",
+  "name": "My Theme",
+  "author": "Your name",
+  "license": "Your asset license identifier",
+  "notice": "Replace this text with the full required attribution and license notices for your assets.",
+  "models": [
+    {
+      "id": "ground-cover",
+      "name": "Ground cover",
+      "category": "Grass",
+      "size_m": 0.4,
+      "size_axis": "longest",
+      "collision": "none",
+      "file": "ground-cover.glb"
+    },
+    {
+      "id": "supply-box",
+      "name": "Supply box",
+      "category": "Props",
+      "size_m": 0.8,
+      "size_axis": "longest",
+      "collision": "static",
+      "file": "supply-box.glb"
+    }
+  ],
+  "replacements": {
+    "crate": "local:supply-box"
+  },
+  "vegetation": {
+    "Grass": ["local:ground-cover"]
+  },
+  "roles": {
+    "relay": "survival.radio",
+    "battery": "survival.battery_small",
+    "threat": "characters.zombie"
+  }
+}
