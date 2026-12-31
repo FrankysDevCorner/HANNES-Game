@@ -9,6 +9,7 @@ var fields:Dictionary={}
 var values:Dictionary={}
 var upscaling:Label
 var pixel_note:Label
+var scope:Label
 var message:Label
 var apply_button:Button
 var reset_button:Button
@@ -32,13 +33,15 @@ func configure(saved:Dictionary,can_vsync:bool) -> void:
 	column.add_theme_constant_override("separation",10)
 	margin.add_child(column)
 	var title:=Label.new()
-	title.text="Graphics"
+	title.text="Graphics · "+("This browser" if OS.has_feature("web") else "This device")
 	title.add_theme_font_size_override("font_size",22)
 	column.add_child(title)
-	var desc:=Label.new()
-	desc.text="Local display settings · All game modes"
-	UI.muted(desc)
-	column.add_child(desc)
+	scope=Label.new()
+	scope.text="All worlds and modes on this device. Game World files and Godot exports exclude these settings."
+	if OS.has_feature("web"): scope.text="All worlds and modes in this browser. Game World files and Godot exports exclude these settings."
+	scope.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	scope.add_theme_color_override("font_color",UI.ACCENT)
+	column.add_child(scope)
 	var scroll:=ScrollContainer.new()
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
@@ -68,7 +71,7 @@ func configure(saved:Dictionary,can_vsync:bool) -> void:
 	UI.muted(pixel_note)
 	inner.add_child(pixel_note)
 	var note:=Label.new()
-	note.text="Sun shadow quality changes resolution, not coverage. FPS limits do not override the display or browser refresh rate."
+	note.text="Shadow quality sets shadow resolution. The browser or display can also limit FPS."
 	note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	UI.muted(note)
 	inner.add_child(note)
@@ -80,7 +83,7 @@ func configure(saved:Dictionary,can_vsync:bool) -> void:
 	reset_button=UI.action_button(buttons,"Reset to defaults",reset)
 	UI.action_spacer(buttons)
 	cancel_button=UI.action_button(buttons,"Cancel",func():close_requested.emit())
-	apply_button=UI.action_button(buttons,"Apply",func():apply_requested.emit(draft.duplicate()),true)
+	apply_button=UI.action_button(buttons,"Apply locally",func():apply_requested.emit(draft.duplicate()),true)
 	sync_fields()
 
 func caption(grid:GridContainer,text:String) -> void:

@@ -21,9 +21,9 @@ func validate(world: Node3D) -> void:
 	var vegetation=world.get_node("Vegetation")
 	check(vegetation.get_meta("tree_count")==66,"66 trees")
 	check(vegetation.get_meta("vegetation_profile")=="stylized","stylized profile")
-	check(world.get_meta("bundled_assets",false),"third-party notice flag")
+	check(world.get_meta("bundled_assets",false),"model notice flag")
 	var triangles:=0
-	var textured:=0
+	var colored:=0
 	for sector in vegetation.get_children():
 		var model:=sector.get_node_or_null("StylizedPines") as MeshInstance3D
 		check(model!=null,"batched model")
@@ -33,13 +33,14 @@ func validate(world: Node3D) -> void:
 		triangles+=int(mesh.get_faces().size()/3)
 		for i in mesh.get_surface_count():
 			var m:=mesh.surface_get_material(i) as StandardMaterial3D
-			if m!=null and m.albedo_texture!=null:
-				textured+=1
-				check(m.albedo_texture.get_image()!=null,"embedded texture")
 			var arrays:=mesh.surface_get_arrays(i)
-			check(arrays[Mesh.ARRAY_TEX_UV]!=null,"preserved UVs")
-	check(textured>0,"textured material")
-	check(triangles==66*838,"expected tree geometry")
+			var colors=arrays[Mesh.ARRAY_COLOR]
+			check(colors!=null and colors.size()==arrays[Mesh.ARRAY_VERTEX].size(),"preserved vertex colors")
+			if m!=null and m.vertex_color_use_as_albedo and colors!=null:
+				colored+=1
+				check(colors[0]!=colors[colors.size()-1],"distinct foliage and trunk")
+	check(colored>0,"Ember Vale vertex material")
+	check(triangles==66*100,"expected tree geometry")
 	check(trunk_positions(world).size()==66,"preserved colliders")
 func run() -> void:
 	var args:=OS.get_cmdline_user_args()

@@ -2,7 +2,7 @@ extends RefCounted
 ## Local, bounded PCM16 WAV replacements. Only immutable canonical WAV bytes
 ## are persisted; the world mix stores a content hash and display name.
 const LOOPS:=["wind","woodland","water","water_spatial","rain","night","unease"]
-const EVENTS:=["landing","shot","reload","pickup","objective","failure","zombie"]
+const EVENTS:=["landing","shot","reload","pickup","objective","failure","zombie","zombie_step","zombie_alert","zombie_swing"]
 const SURFACES:=["grass","gravel","wood","hard"]
 const MAX_FILE:=6*1024*1024
 const MAX_WORLD:=12*1024*1024
@@ -30,6 +30,9 @@ static func title(slot:String) -> String:
 		var names:={"wind":"Wind","woodland":"Woodland birds","rain":"Rain","night":"Night insects","unease":"Uneasy forest"}
 		return "Ambience · "+str(names.get(slot,slot.capitalize()))
 	if slot.begins_with("footsteps/"): return "Footsteps · "+slot.get_file().replace("_"," ").capitalize()
+	if slot.begins_with("events/zombie"):
+		var names:={"zombie":"Growl","zombie_step":"Shuffling step","zombie_alert":"Spotted you","zombie_swing":"Attack wind-up"}
+		return "Enemies · "+str(names.get(slot.get_file(),slot.get_file()))
 	return "Events · "+slot.get_file().capitalize()
 
 static func safe_name(name:String) -> String:

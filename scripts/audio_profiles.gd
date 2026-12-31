@@ -11,8 +11,8 @@ const WORLD_LIMIT:=32
 const PRESET_LIMIT:=16
 const LAYERS:=["wind","woodland","water","rain","night","unease"]
 const LABELS:=["Wind","Woodland birds","Flowing water","Rain","Night insects","Uneasy forest"]
-const MODES:=["world","horror","action","survival","exploration"]
-const TITLES:=["World / Free Play","Survival Horror","Action FPS","Survival","Exploration"]
+const MODES:=["world","horror","action","survival","exploration","ridge"]
+const TITLES:=["World / Free Play","Survival Horror","Action FPS","Survival","Exploration","Signal Ridge"]
 const BASE:={"master":80,"wind":0,"woodland":0,"water":0,"rain":0,"night":0,"unease":0}
 const PRESETS:={
 	"Footsteps only":{"footsteps":60},
@@ -34,6 +34,15 @@ static func preset(name:String) -> Dictionary:
 		result.events=60
 		result.enemies=50
 	return result
+
+# A separate mix keeps existing user presets with this name selectable.
+static func encounter_mix()->Dictionary:
+	var mix:=preset("Footsteps only")
+	mix.footsteps=46
+	mix.wind=14
+	mix.events=55
+	mix.enemies=75
+	return mix
 
 static func validated(raw:Variant) -> Dictionary:
 	var result:=BASE.merged(WATER_DEFAULTS,true).merged(FOOTSTEP_DEFAULTS,true).merged(EVENT_DEFAULTS,true)

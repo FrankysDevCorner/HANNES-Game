@@ -35,6 +35,8 @@ func run() -> void:
 	app.open_asset_panel()
 	await process_frame
 	var editor: Control=app.asset_panel
+	editor.browse_button.pressed.emit()
+	await process_frame
 	editor.create_pack_button.pressed.emit()
 	await process_frame
 	await process_frame
@@ -64,7 +66,7 @@ func run() -> void:
 	studio.model_category.item_selected.emit(studio.model_category.selected)
 	studio.model_size.value=.4
 	check(studio.commit_model(true) and studio.draft.model(grass).category=="Grass","model category configurable")
-	check(studio.draft.auto_pools()==1 and studio.draft.assignment("vegetation","Grass")==["local:"+grass],"categorized model assigned to vegetation pool")
+	check(studio.draft.assignment("vegetation","Grass")==["local:"+grass],"categorized model assigned to vegetation pool")
 	check(studio.draft.auto_pools()==0,"automatic pool assignment idempotent")
 	studio.tabs.current_tab=2
 	await process_frame

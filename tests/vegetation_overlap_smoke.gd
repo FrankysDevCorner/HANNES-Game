@@ -2,6 +2,10 @@ extends SceneTree
 # Fixtures are real Studio R16 exports of two separately authored Nodes.
 # The same verifier runs in a completely independent exported Godot project.
 const CATEGORIES=["Trees","Conifers","Dead trees","Palms","Grass","Rocks","Bushes","Flowering bushes","Plants","Flowers"]
+# Ember Vale uses cheaper tree meshes and new ground-contact profiles.
+# Freeze separate and overlapping Studio fixtures independently.
+const OVERLAP_TREES:=272
+const OVERLAP_GRASS:=31375
 var errors: Array[String]=[]
 var checks:=0
 func _initialize(): call_deferred("run")
@@ -74,7 +78,7 @@ func run() -> void:
 		await process_frame
 		validate_layers(world)
 		var r:=records(world.get_node("Vegetation"))
-		check(r.get("Trees",[]).size()==137 and r.get("Grass",[]).size()==31355,"both categories with denser grass in standalone scene")
+		check(r.get("Trees",[]).size()==OVERLAP_TREES and r.get("Grass",[]).size()==OVERLAP_GRASS,"both categories with denser grass in standalone scene")
 		print("VEGETATION OVERLAP STANDALONE: ",errors.size()," errors / ",checks," checks")
 		quit(0 if errors.is_empty() else 1);return
 	if args.size()!=3: quit(1);return
@@ -100,7 +104,7 @@ func run() -> void:
 	check(await app.apply_asset_choices({},"original",{},mix),"apply disjoint recipes")
 	validate_layers(app.current_world)
 	var separated_records:=records(app.current_world.get_node("Vegetation"))
-	check(separated_records.get("Trees",[]).size()==27 and separated_records.get("Grass",[]).size()>414,"disjoint tree results unchanged; denser grass")
+	check(separated_records.get("Trees",[]).size()==51 and separated_records.get("Grass",[]).size()==5761,"Ember Vale disjoint placements")
 	check(await app.import_studio_world(overlap),"actual two-node fully-overlapping Studio ZIP")
 	var source: Dictionary=app.source_world
 	check(source.vegetation_zones.zones.size()==2 and source.vegetation_zones.zones[0].weights==source.vegetation_zones.zones[1].weights,"two identical exported masks retained")
@@ -118,7 +122,7 @@ func run() -> void:
 	check(app.vegetation_mix==mix and not is_instance_valid(app.asset_panel),"actual apply button commits both overlapping nodes")
 	validate_layers(app.current_world)
 	var r:=records(app.current_world.get_node("Vegetation"))
-	check(r.get("Trees",[]).size()==137 and r.get("Grass",[]).size()==31355,"original R19 missing-grass case produces both with R39 support filtering")
+	check(r.get("Trees",[]).size()==OVERLAP_TREES and r.get("Grass",[]).size()==OVERLAP_GRASS,"Ember Vale overlap retains both layers after grounding")
 	print("OVERLAP COUNTS ",r.get("Trees",[]).size()," trees, ",r.get("Grass",[]).size()," grass")
 	var expected:=fingerprint(app.current_world.get_node("Vegetation"))
 	check(app.save_project(args[2]),"export both overlapping layers")

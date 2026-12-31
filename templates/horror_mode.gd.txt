@@ -2,6 +2,8 @@ extends Node3D
 ## Self-contained portable first playable mode. The exported scene stores only
 ## the initial mission, terrain graph and embedded resources; runtime state
 ## and HUD are rebuilt on entry.
+var world_events:RefCounted
+var sequence:RefCounted
 @export var mission: Dictionary={}
 @export var enemy_scene: PackedScene
 @export var relay_mesh: ArrayMesh
@@ -140,7 +142,7 @@ func _ready() -> void:
 	relay_indicator=indicator(relay,Vector3(0,1.35,0),Color("#ed8041"),.13)
 	var extraction:=Node3D.new()
 	extraction.name="Extraction"
-	extraction.position=positions[0]
+	extraction.position=positions[mission.get("extraction",0)]
 	add_child(extraction)
 	var ring:=TorusMesh.new()
 	ring.inner_radius=1.05
@@ -169,7 +171,13 @@ func _ready() -> void:
 	if animation!=null:
 		for anim in ["ZombieIdle","ZombieWalk"]:
 			if animation.has_animation(anim): animation.get_animation(anim).loop_mode=Animation.LOOP_LINEAR
+	if mission.has("objectives"):
+		sequence=load("res://scripts/mission_sequence.gd").new()
+		sequence.setup(self,mission)
 	create_hud()
+	if mission.get("rules",{}).has("events"):
+		world_events=load("res://scripts/world_events.gd").new()
+		world_events.setup(self,"horror")
 	ready_ok=true
 	restart()
 
@@ -199,7 +207,14 @@ func create_antenna() -> void:
 	indicator(aerial,Vector3(0,0,.79),Color("#85d9ff"),.05)
 
 func select_stop() -> void:
+	if sequence!=null:
+		stage=sequence.kind
+		return
 	stage=prep[next_stop] if next_stop<prep.size() else "relay"
+
+func next_objective()->void:
+	if sequence!=null: sequence.advance()
+	select_stop()
 
 func create_cabinet() -> void:
 	cabinet=Node3D.new()
@@ -317,6 +332,8 @@ func reset_navigation()->void:
 
 func restart() -> void:
 	if not ready_ok: return
+	if world_events!=null: world_events.restart()
+	if sequence!=null: sequence.restart()
 	if navigation.request!=navigation.INVALID:reset_navigation()
 	charge=initial_charge
 	light_on=true
@@ -354,6 +371,7 @@ func restart() -> void:
 	update_hud()
 
 func stop() -> void:
+	if world_events!=null: world_events.restore()
 	if not ready_ok: return
 	environment_node.environment=day_environment
 	sun.light_energy=day_sun_energy
@@ -368,6 +386,9 @@ func stop() -> void:
 	ready_ok=false
 
 func _input(event: InputEvent) -> void:
+	if ready_ok and world_events!=null and outcome=="playing" and world_events.try_device(event):
+		get_viewport().set_input_as_handled()
+		return
 	if not ready_ok or not event is InputEventKey or not event.pressed or event.echo: return
 	if event.keycode==KEY_R:
 		restart()
@@ -392,10 +413,11 @@ func near(p: Vector3,radius: float) -> bool:
 	return pos.distance_to(p)<=radius
 
 func target_position() -> Vector3:
+	if stage in ["reach","hold"]: return sequence.target
 	match stage:
 		"antenna","aligning": return antenna.position
 		"cabinet","fuse": return cabinet.position
-		"extract": return positions[0]
+		"extract": return positions[mission.get("extraction",0)]
 	return positions[int(mission.relay)]
 
 func unobstructed(point:Vector3) -> bool:
@@ -403,7 +425,7 @@ func unobstructed(point:Vector3) -> bool:
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
 func can_use() -> bool:
-	if stage in ["transmit","aligning"] or not near(target_position(),USE_RADIUS): return false
+	if stage in ["transmit","aligning","reach","hold"] or not near(target_position(),USE_RADIUS): return false
 	if stage=="fuse" and door.rotation.y> -1.5: return false
 	return unobstructed(target_position()+Vector3.UP)
 
@@ -419,7 +441,7 @@ func interact() -> void:
 			fuse.hide()
 			cabinet_lamp.hide()
 			next_stop+=1
-			select_stop()
+			next_objective()
 			player.play_game_event("pickup")
 		"relay":
 			if hold_seconds>0:
@@ -427,16 +449,20 @@ func interact() -> void:
 				set_indicator(relay_indicator,Color("#ff4343"))
 				player.play_game_event("objective")
 			else: complete_relay()
-		"extract": finish("escaped")
+		"extract":
+			if sequence!=null: sequence.advance()
+			finish("escaped")
 	update_hud()
 
 func complete_relay() -> void:
 	relay_active=true
+	if world_events!=null: world_events.milestone(positions[mission.relay])
 	set_indicator(relay_indicator,Color("#97e8b2"))
+	if sequence!=null: sequence.advance()
 	if finish_at_relay:
 		finish("escaped")
 	else:
-		stage="extract"
+		stage=sequence.kind if sequence!=null else "extract"
 		set_indicator(extraction_indicator,Color("#97e8b2"))
 		player.play_game_event("objective")
 
@@ -476,12 +502,14 @@ func advance(delta: float,active: bool) -> void:
 	draining=active
 	hud_timer+=delta
 	if not active:
+		if world_events!=null: world_events.pause_devices()
 		if pause_changed: player.stop_enemy_audio()
 		set_animation(false)
 		if pause_changed or hud_timer>=.1:
 			hud_timer=0
 			update_hud()
 		return
+	if world_events!=null: world_events.tick(delta)
 	if light_on:
 		charge=maxf(0.0,charge-delta)
 		if charge<=0.0: light_on=false
@@ -492,13 +520,17 @@ func advance(delta: float,active: bool) -> void:
 			charge=minf(MAX_CHARGE,charge+battery_gain)
 			player.play_game_event("pickup")
 	var audio:Node=player.event_audio()
-	if audio!=null: audio.tick_enemy(enemy,player,delta)
+	var before:=enemy.global_position
+	if stage in ["reach","hold"] and sequence.tick(player.global_position-Vector3.UP,delta):
+		next_objective()
+		player.play_game_event("objective")
+		update_hud()
 	if stage=="aligning":
 		aerial.rotation.y=move_toward(aerial.rotation.y,0.0,delta*2.0)
 		if is_zero_approx(aerial.rotation.y):
 			set_indicator(antenna_light,Color("#97e8b2"))
 			next_stop+=1
-			select_stop()
+			next_objective()
 			player.play_game_event("objective")
 			update_hud()
 	if stage=="fuse":
@@ -513,6 +545,9 @@ func advance(delta: float,active: bool) -> void:
 			return
 	else:
 		set_animation(false)
+	if audio!=null:
+		audio.begin_enemy_frame(delta)
+		audio.tick_enemy(enemy,player,delta,before.distance_to(enemy.global_position))
 	if stage=="transmit" and near(target_position(),HOLD_RADIUS):
 		remaining=maxf(0.0,remaining-delta)
 		if is_zero_approx(remaining):
@@ -596,12 +631,17 @@ func update_hud() -> void:
 		objective_label.text=goal+"   ·   Threat %s  %d m"%[bearing(threat),roundi(Vector2(threat.x,threat.z).length())]
 	else:
 		objective_label.text="%s  %s  ·  %d m"%[bearing(flat),goal,roundi(flat.length())]
+	if sequence!=null and outcome=="playing":
+		if stage in ["reach","hold"]: objective_label.text=sequence.heading()+"  ·  "+sequence.hint(player)
+		else: objective_label.text=sequence.prefix()+objective_label.text
 	battery_label.text="FLASHLIGHT %s  ·  %d%%  ·  %d batteries remaining"%[("ON" if light_on else "OFF"),roundi(charge/MAX_CHARGE*100),batteries.filter(func(b):return b.visible).size()]
 	charge_bar.value=charge
 	if outcome!="playing":
 		interaction_label.text=""
 	elif not draining:
 		interaction_label.text="Click to resume"
+	elif stage in ["reach","hold"]:
+		interaction_label.text="Move inside the gold ring" if stage=="reach" else "Stay near the gold ring"
 	elif stage=="transmit":
 		var guidance:="Threat held in beam" if beam_stops_threat else "Aim your flashlight at the threat"
 		if not light_on: guidance="Press F for light" if charge>0 else "Find a battery"

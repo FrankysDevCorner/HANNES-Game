@@ -143,7 +143,7 @@ func run()->void:
 	check(editor.size_panel.height_input.editable and editor.size_panel.height_input.value==100.0 and editor.dock.get_global_rect().encloses(editor.size_panel.height_input.get_global_rect()) and editor.footer.get_global_rect().encloses(editor.size_panel.reset_button.get_global_rect()),"height input fits inspector and reset fits footer")
 	editor.size_panel.size_input.value=240.0
 	editor.size_panel.height_input.value=200.0
-	check(is_equal_approx(editor.size_panel.scale_factor,2.0) and editor.size_panel.height_factor==2.0 and editor.size_panel.relief_label.text.contains("→"),"independent controls and updated relief")
+	check(is_equal_approx(editor.size_panel.scale_factor,2.0) and editor.size_panel.height_factor==2.0 and editor.size_panel.relief_label.text==("Relief after Apply   %.2f m"%(2.0*editor.size_panel.original_relief)),"independent controls and updated relief")
 	editor.apply_button.pressed.emit()
 	check(await await_editor(),"actual apply signal carries both dimensions")
 	if is_instance_valid(app.asset_panel): quit(1);return

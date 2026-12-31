@@ -150,6 +150,9 @@ func run()->void:
 		check(world.get_node("Terrain").get_child_count()==64,"independent 64 terrain chunks")
 		pursuit(mode,horror,true)
 		print("R44 STANDALONE ",args[1],": ",errors," errors / ",checks," checks")
+		# Let pending audio playback release its stream before engine shutdown.
+		world.queue_free()
+		await create_timer(0.65).timeout
 		quit(errors)
 		return
 	if args.size()!=3:quit(1);return

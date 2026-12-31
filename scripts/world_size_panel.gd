@@ -104,7 +104,7 @@ func reset_dimensions() -> void:
 
 func refresh_result() -> void:
 	result_label.text="After Apply   %.2f × %.2f m"%[original_size.x*scale_factor,original_size.y*scale_factor]
-	relief_label.text="Relief   %.2f → %.2f m"%[original_relief,original_relief*height_factor] if original_relief>0.0 else "Flat terrain · No height difference to scale."
+	relief_label.text="Relief after Apply   %.2f m"%(original_relief*height_factor) if original_relief>0.0 else "Flat terrain · No height difference to scale."
 
 func set_waiting(value: bool) -> void:
 	waiting=value

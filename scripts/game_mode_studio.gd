@@ -1,10 +1,23 @@
 extends PanelContainer
 ## Unified mode selection and transactional rule editor. Active missions can
 ## be switched or resumed, without editing their running rule snapshot.
+signal designer_requested(mode:String)
+var event_buttons:Dictionary={}
+var zone_source:Callable
+var event_panel:Control
+var mode_page:VBoxContainer
+var designer_buttons:Dictionary={}
+var goal_labels:Dictionary={}
+signal anchors_requested(mode:String)
+var anchor_buttons:Dictionary={}
 signal close_requested
 signal apply_requested(rules: Dictionary,play_mode: int)
 signal atmosphere_requested(mode: String)
 signal mode_requested(index: int)
+signal edit_requested(tab: int)
+signal events_requested(tab:int)
+const EventEditor=preload("res://scripts/event_editor.gd")
+var edit_button:Button
 const StudioTheme=preload("res://scripts/studio_theme.gd")
 const Rules=preload("res://scripts/game_rules.gd")
 const Profiles=preload("res://scripts/environment_profiles.gd")
@@ -26,6 +39,9 @@ var syncing:=false
 var atmosphere_pickers:Dictionary={}
 var atmosphere_buttons:Dictionary={}
 var profile_store:RefCounted
+var behavior:OptionButton
+var behavior_label:Label
+var behavior_note:Label
 var route_label:Label
 var route_hint:Label
 var fuse_toggle:CheckBox
@@ -33,6 +49,30 @@ var antenna_toggle:CheckBox
 var swap_goals:Button
 var hold_picker:OptionButton
 var return_toggle:CheckBox
+
+
+var ending_picker:OptionButton
+var ending_label:Label
+
+# Keep the rule definitions and validation in GameRules. Only presentation
+# belongs here. New fields stay visible unless explicitly grouped below.
+const EXTRA_FIELDS:={
+	"horror":["pickup_charge","enemy_speed","relay_distance"],
+	"action":["enemy_speed","player_health","attack_damage","start_reserve"],
+	"survival":["food_drain","water_drain"],
+	"exploration":["survey_spread"],
+	"ridge":["charge_cost","emp_seconds","drone_speed"]
+}
+const CONTROLS:={
+	"horror":"E  Interact    ·    F  Flashlight    ·    R  Restart",
+	"action":"Left click  Fire    ·    R  Reload    ·    T  Restart",
+	"survival":"E  Interact    ·    Q  Eat    ·    F  Drink    ·    R  Restart",
+	"exploration":"E  Record station    ·    M  Map    ·    R  Restart",
+	"ridge":"Hold E  Mine    ·    E  Power uplink    ·    Q  EMP"
+}
+var more_buttons:Dictionary={}
+var extra_sections:Dictionary={}
+var objective_titles:Dictionary={}
 
 
 func configure(saved: Dictionary,world_name: String,store:RefCounted=null,running_mode:=0,finished:=false) -> void:
@@ -43,10 +83,8 @@ func configure(saved: Dictionary,world_name: String,store:RefCounted=null,runnin
 	draft=initial.duplicate(true)
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	offset_left=48
-	offset_top=32
-	offset_right=-48
-	offset_bottom=-32
+	get_viewport().size_changed.connect(fit_viewport)
+	fit_viewport()
 	theme=StudioTheme.create()
 	add_theme_stylebox_override("panel",StudioTheme.surface(StudioTheme.BG))
 	var margin:=MarginContainer.new()
@@ -55,16 +93,27 @@ func configure(saved: Dictionary,world_name: String,store:RefCounted=null,runnin
 	var column:=VBoxContainer.new()
 	column.add_theme_constant_override("separation",10)
 	margin.add_child(column)
+	mode_page=column
+	var header:=HBoxContainer.new()
+	column.add_child(header)
 	var title:=Label.new()
 	title.text="Game Modes"
 	title.add_theme_font_size_override("font_size",20)
-	column.add_child(title)
+	header.add_child(title)
 	var world:=Label.new()
 	world.text="World: "+world_name+("  ·  Free Play" if active_mode==0 else "  ·  Current mission: "+Rules.TITLES[active_mode-1])
+	world.tooltip_text=world.text
 	world.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	StudioTheme.muted(world)
-	column.add_child(world)
+	world.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	world.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	world.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	header.add_child(world)
 	tabs=TabContainer.new()
+	var surface:=StudioTheme.surface(StudioTheme.FIELD,StudioTheme.BORDER,16)
+	surface.content_margin_top=14
+	surface.content_margin_bottom=12
+	tabs.add_theme_stylebox_override("panel",surface)
 	tabs.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	column.add_child(tabs)
 	for i in Rules.MODE_IDS.size():
@@ -73,47 +122,59 @@ func configure(saved: Dictionary,world_name: String,store:RefCounted=null,runnin
 		scroll.name=Rules.TITLES[i]
 		scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 		tabs.add_child(scroll)
-		var inner:=VBoxContainer.new()
-		inner.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		inner.add_theme_constant_override("separation",10)
-		scroll.add_child(inner)
-		var mode_note:=Label.new()
-		mode_note.text=Rules.GOALS[mode]
+		scroll.follow_focus=true
+		var columns:=HBoxContainer.new()
+		columns.add_theme_constant_override("separation",24)
+		columns.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		scroll.add_child(columns)
+		var brief:=mode_column(columns)
+		var inner:=mode_column(columns)
+		objective_titles[mode]=heading(brief,"Objective")
+		var mode_note:=paragraph(brief,Rules.GOALS[mode])
 		mode_note.add_theme_font_size_override("font_size",18)
-		mode_note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-		inner.add_child(mode_note)
-		if active_mode==0:
-			var ambience_row:=HBoxContainer.new()
-			inner.add_child(ambience_row)
-			var atmosphere_label:=Label.new()
-			atmosphere_label.text="Atmosphere"
-			ambience_row.add_child(atmosphere_label)
-			atmosphere_labels[mode]=atmosphere_label
-			var picker:=OptionButton.new()
-			picker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			picker.custom_minimum_size=Vector2(220,36)
-			picker.clip_text=true
-			ambience_row.add_child(picker)
-			atmosphere_pickers[mode]=picker
-			picker.item_selected.connect(func(index:int): choose_atmosphere(mode,index))
-			atmosphere_buttons[mode]=add_button(ambience_row,"Edit Atmosphere…",func(): atmosphere_requested.emit(mode))
-			atmosphere_buttons[mode].tooltip_text="Open the live Environment for this mode, without starting a mission."
-			refresh_atmosphere_picker(mode)
+		goal_labels[mode]=mode_note
+		var keys:=paragraph(brief,CONTROLS[mode])
+		StudioTheme.muted(keys)
+		if active_mode==0: build_tools(brief,mode)
+		else:
+			var saved_events:Array=draft[mode].get("events",[])
+			var events:=add_button(brief,event_title(saved_events),events_requested.emit.bind(i))
+			events.tooltip_text="Edit events for this mode. You can cancel before ending the current run."
+			event_buttons[mode]=events
+			if not saved_events.is_empty():
+				var lines:=PackedStringArray()
+				for n in mini(saved_events.size(),2):
+					lines.append(EventEditor.describe(saved_events[n],mode,n).replace("\n","  ·  "))
+				if saved_events.size()>2: lines.append("+ %d more"%(saved_events.size()-2))
+				paragraph(brief,"\n".join(lines))
+			heading(brief,"Mission details")
+			paragraph(brief,Rules.NOTES[mode])
+		heading(inner,"Mission settings" if active_mode==0 else "Saved mission settings")
 		if mode=="horror": build_route(inner,mode_note)
-		var heading:=Label.new()
-		heading.text="Mission settings" if active_mode==0 else "Saved mission settings"
-		StudioTheme.muted(heading)
-		inner.add_child(heading)
-		var grid:=GridContainer.new()
-		grid.columns=2
-		grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		grid.add_theme_constant_override("h_separation",24)
-		grid.add_theme_constant_override("v_separation",8)
-		inner.add_child(grid)
+		if mode=="action": build_behavior(inner,mode_note)
+		if mode=="ridge": build_ending(inner)
+		var basic:=rule_grid(inner)
+		var extra:=basic
+		if active_mode==0:
+			var more:=Button.new()
+			more.text="More settings"
+			more.custom_minimum_size.y=36
+			inner.add_child(more)
+			more.toggled.connect(func(_open:bool): toggle_extra(mode))
+			more.toggle_mode=true
+			more_buttons[mode]=more
+			var section:=VBoxContainer.new()
+			inner.add_child(section)
+			extra_sections[mode]=section
+			extra=rule_grid(section)
+			var note:=paragraph(section,Rules.NOTES[mode])
+			StudioTheme.muted(note)
+			section.hide()
 		fields[mode]={}
 		field_labels[mode]={}
 		for meta in Rules.FIELDS[mode]:
 			var id: String=meta.id
+			var grid:=extra if id in EXTRA_FIELDS[mode] else basic
 			var caption:=Label.new()
 			caption.text=meta.label
 			caption.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -123,7 +184,7 @@ func configure(saved: Dictionary,world_name: String,store:RefCounted=null,runnin
 			if active_mode!=0:
 				var value:=Label.new()
 				value.text=("On" if draft[mode][id] else "Off") if meta.default is bool else str(draft[mode][id])+(" "+meta.unit if not meta.unit.is_empty() else "")
-				value.custom_minimum_size=Vector2(220,36)
+				value.custom_minimum_size=Vector2(210,36)
 				grid.add_child(value)
 				continue
 			if meta.default is bool:
@@ -141,16 +202,11 @@ func configure(saved: Dictionary,world_name: String,store:RefCounted=null,runnin
 				number.allow_lesser=false
 				number.update_on_text_changed=true
 				number.value=draft[mode][id]
-				number.custom_minimum_size=Vector2(220,36)
+				number.custom_minimum_size=Vector2(210,36)
 				number.suffix=meta.unit
 				number.value_changed.connect(func(value: float): change(mode,id,int(value) if meta.default is int else value))
 				grid.add_child(number)
 				fields[mode][id]=number
-		var note:=Label.new()
-		note.text=Rules.NOTES[mode]
-		note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-		StudioTheme.muted(note)
-		inner.add_child(note)
 	message=Label.new()
 	message.add_theme_color_override("font_color",Color("#b9d1de"))
 	message.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -159,9 +215,12 @@ func configure(saved: Dictionary,world_name: String,store:RefCounted=null,runnin
 	var buttons:=StudioTheme.action_row(column)
 	reset_button=StudioTheme.action_button(buttons,"Reset this mode",reset_mode)
 	reset_button.visible=active_mode==0
-	reset_button.tooltip_text="Restore the default rules and atmosphere for this mode only."
+	reset_button.tooltip_text="Restore automatic placement, default mission, events, rules and atmosphere for this mode only."
 	free_play_button=StudioTheme.action_button(buttons,"Return to Free Play",func(): mode_requested.emit(0))
 	free_play_button.visible=active_mode!=0
+	if active_mode!=0:
+		edit_button=StudioTheme.action_button(buttons,"Edit settings…",func(): edit_requested.emit(tabs.current_tab))
+		edit_button.tooltip_text="End the current run and open settings for the selected mode."
 	StudioTheme.action_spacer(buttons)
 	cancel_button=StudioTheme.action_button(buttons,"Cancel" if active_mode==0 else "Back",func(): close_requested.emit())
 	apply_button=StudioTheme.action_button(buttons,"Apply",func(): apply_requested.emit(draft.duplicate(true),0))
@@ -170,6 +229,189 @@ func configure(saved: Dictionary,world_name: String,store:RefCounted=null,runnin
 	tabs.tab_changed.connect(func(_index: int): refresh_message())
 	if active_mode>0: tabs.current_tab=active_mode-1
 	refresh_message()
+
+func fit_viewport()->void:
+	var size_px:=get_viewport_rect().size
+	offset_left=clampf((size_px.x-992)*0.5,12,48)
+	offset_top=clampf((size_px.y-552)*0.5,12,32)
+	offset_right=-offset_left
+	offset_bottom=-offset_top
+
+func mode_column(parent:Control)->VBoxContainer:
+	var box:=VBoxContainer.new()
+	box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation",10)
+	parent.add_child(box)
+	return box
+
+func heading(parent:Control,caption:String)->Label:
+	var label:=Label.new()
+	label.text=caption
+	label.add_theme_font_size_override("font_size",16)
+	label.add_theme_color_override("font_color",StudioTheme.ACCENT)
+	parent.add_child(label)
+	return label
+
+func paragraph(parent:Control,caption:String)->Label:
+	var label:=Label.new()
+	label.text=caption
+	label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	parent.add_child(label)
+	return label
+
+func rule_grid(parent:Control)->GridContainer:
+	var grid:=GridContainer.new()
+	grid.columns=2
+	grid.add_theme_constant_override("h_separation",10)
+	grid.add_theme_constant_override("v_separation",6)
+	parent.add_child(grid)
+	return grid
+
+func build_tools(parent:Control,mode:String)->void:
+	parent.add_child(HSeparator.new())
+	atmosphere_labels[mode]=heading(parent,"Atmosphere")
+	var ambience:=HBoxContainer.new()
+	parent.add_child(ambience)
+	var picker:=OptionButton.new()
+	picker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	picker.custom_minimum_size=Vector2(120,36)
+	picker.fit_to_longest_item=false
+	picker.clip_text=true
+	ambience.add_child(picker)
+	atmosphere_pickers[mode]=picker
+	picker.item_selected.connect(func(index:int): choose_atmosphere(mode,index))
+	atmosphere_buttons[mode]=add_button(ambience,"Edit Atmosphere…",func(): atmosphere_requested.emit(mode))
+	atmosphere_buttons[mode].tooltip_text="Preview and edit the lighting for this mode."
+	refresh_atmosphere_picker(mode)
+	heading(parent,"Mission tools")
+	var tools:=HBoxContainer.new()
+	parent.add_child(tools)
+	var designer:=add_button(tools,"Mission Designer…",func(): designer_requested.emit(mode))
+	designer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	designer.tooltip_text="Choose objectives and set their order."
+	designer_buttons[mode]=designer
+	var anchors:=add_button(tools,"Gameplay Anchors…",func(): anchors_requested.emit(mode))
+	anchors.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	anchors.tooltip_text="Place the player, supplies and mission points on the map."
+	anchor_buttons[mode]=anchors
+	var hints:=HBoxContainer.new()
+	parent.add_child(hints)
+	for tip in ["Set objectives and their order","Place the player and mission items"]:
+		var hint:=paragraph(hints,tip)
+		hint.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		hint.add_theme_font_size_override("font_size",14)
+		StudioTheme.muted(hint)
+
+	var events:=add_button(parent,"World Events…",open_events.bind(mode))
+	events.tooltip_text="Connect a generator or switch to a gate or lamp. Add fog, lighting or messages."
+	event_buttons[mode]=events
+
+func event_title(items:Array)->String:
+	return "World Events"+(" (%d)"%items.size() if not items.is_empty() else "")+"…"
+
+func open_events(mode:String)->void:
+	if active_mode!=0 or event_panel!=null: return
+	mode_page.hide()
+	event_panel=EventEditor.new()
+	mode_page.get_parent().add_child(event_panel)
+	event_panel.configure(mode,Rules.TITLES[Rules.MODE_IDS.find(mode)],draft[mode].get("events",[]),zone_source,not changed_modes().is_empty())
+	event_panel.close_requested.connect(func(): close_requested.emit())
+	event_panel.accepted.connect(close_events.bind(true))
+	event_panel.play_requested.connect(play_events)
+
+func play_events()->void:
+	if event_panel==null or event_panel.play_button.disabled: return
+	if event_panel.has_changes(): close_events(true)
+	else: close_events()
+	if event_panel==null: play_selected()
+
+func close_events(accept:=false)->void:
+	if event_panel==null: return
+	var mode:String=event_panel.mode
+	if accept:
+		if event_panel.accept_button.disabled: return
+		change(mode,"events",event_panel.draft.duplicate(true))
+	event_panel.hide()
+	event_panel.queue_free()
+	event_panel=null
+	mode_page.show()
+	event_buttons[mode].grab_focus()
+
+func toggle_extra(mode:String)->void:
+	var button:Button=more_buttons[mode]
+	var section:Control=extra_sections[mode]
+	section.visible=button.button_pressed
+	refresh_extra(mode)
+	if section.visible: reveal_extra.call_deferred(mode)
+
+func reveal_extra(mode:String)->void:
+	if not is_inside_tree(): return
+	await get_tree().process_frame
+	if not is_inside_tree() or not extra_sections[mode].is_visible_in_tree(): return
+	var scroll:=tabs.get_tab_control(Rules.MODE_IDS.find(mode)) as ScrollContainer
+	scroll.ensure_control_visible(extra_sections[mode])
+
+func refresh_extra(mode:String)->void:
+	var button:Button=more_buttons[mode]
+	var changed:=false
+	for key in EXTRA_FIELDS[mode]:
+		if draft[mode][key]!=initial[mode][key]: changed=true
+	button.text=("Fewer settings" if button.button_pressed else "More settings")+(" *" if changed else "")
+	mark_label(button,changed)
+
+func build_ending(parent:Control)->void:
+	var row:=HBoxContainer.new()
+	parent.add_child(row)
+	ending_label=Label.new()
+	ending_label.text="Mission ending"
+	ending_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	row.add_child(ending_label)
+	ending_picker=OptionButton.new()
+	ending_picker.custom_minimum_size=Vector2(210,36)
+	ending_picker.disabled=active_mode!=0
+	ending_picker.tooltip_text="Shuttle pickup defaults to your start. Move it in Gameplay Anchors."
+	for seconds in Rules.SHUTTLE_TIMES:
+		ending_picker.add_item("Finish on objective" if seconds==0 else "Shuttle pickup  ·  %d s"%seconds)
+	ending_picker.item_selected.connect(func(i:int): change("ridge","rescue_seconds",Rules.SHUTTLE_TIMES[i]))
+	row.add_child(ending_picker)
+
+func refresh_ending()->void:
+	var duration:int=draft.ridge.get("rescue_seconds",0)
+	ending_picker.select(Rules.SHUTTLE_TIMES.find(duration))
+	mark_label(ending_label,duration!=initial.ridge.get("rescue_seconds",0))
+	if draft.ridge.has("sequence"):
+		goal_labels.ridge.text=mission_summary("ridge")
+	elif draft.ridge.drone_count==0:
+		goal_labels.ridge.text="Mine gold crystals and power the uplinks. No drones patrol this mission."
+	else:
+		goal_labels.ridge.text=Rules.GOALS.ridge
+	if duration>0:
+		var place:="the pinned pickup" if draft.ridge.get("anchors",{}).has("extraction") else "your start"
+		goal_labels.ridge.text+=" Then hold the cyan ring at %s for %d s."%[place,duration]
+
+func build_behavior(parent:Control,note:Label)->void:
+	behavior_note=note
+	var row:=HBoxContainer.new()
+	parent.add_child(row)
+	behavior_label=Label.new()
+	behavior_label.text="Zombie behavior"
+	behavior_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	row.add_child(behavior_label)
+	behavior=OptionButton.new()
+	behavior.custom_minimum_size=Vector2(210,36)
+	behavior.add_item("Classic")
+	behavior.add_item("Sight & Sound")
+	behavior.disabled=active_mode!=0
+	behavior.item_selected.connect(func(index:int): change("action","senses",index==1))
+	row.add_child(behavior)
+	refresh_behavior()
+
+func refresh_behavior()->void:
+	var senses:bool=draft.action.get("senses",false)
+	behavior.select(1 if senses else 0)
+	mark_label(behavior_label,senses!=initial.action.get("senses",false))
+	behavior_note.text="Clear the area. Zombies patrol, follow noise and lose sight of you behind cover. Dodge when they wind up." if senses else Rules.GOALS.action
 
 func build_route(parent:VBoxContainer,goal:Label) -> void:
 	route_label=goal
@@ -185,17 +427,22 @@ func build_route(parent:VBoxContainer,goal:Label) -> void:
 		antenna_toggle.text="Link antenna"
 		antenna_toggle.tooltip_text="Align a field antenna before activating the relay."
 		row.add_child(antenna_toggle)
+		for checkbox in [fuse_toggle,antenna_toggle]:
+			checkbox.custom_minimum_size=Vector2(148,36)
 		swap_goals=add_button(row,"Swap order",func(): change("horror","antenna_first",not draft.horror.get("antenna_first",false)))
 		swap_goals.tooltip_text="Swap the fuse and antenna in the route above."
 		antenna_toggle.toggled.connect(func(on:bool): change("horror","link_antenna",on))
+		row=HBoxContainer.new()
+		parent.add_child(row)
 		hold_picker=OptionButton.new()
-		hold_picker.custom_minimum_size=Vector2(185,34)
+		hold_picker.custom_minimum_size=Vector2(210,36)
 		for seconds in Rules.TRANSMISSION_SECONDS:
 			hold_picker.add_item("Instant relay" if seconds==0 else "Transmit for %d s"%seconds)
 		row.add_child(hold_picker)
 		return_toggle=CheckBox.new()
 		return_toggle.text="Return to extraction"
 		return_toggle.tooltip_text="Turn off to finish at the relay."
+		return_toggle.custom_minimum_size=Vector2(212,36)
 		row.add_child(return_toggle)
 		fuse_toggle.toggled.connect(func(on:bool): change("horror","require_fuse",on))
 		hold_picker.item_selected.connect(func(i:int): change("horror","hold_seconds",Rules.TRANSMISSION_SECONDS[i]))
@@ -220,7 +467,7 @@ func refresh_route() -> void:
 	steps.append("Activate relay")
 	if seconds>0: steps.append("Transmit for %d s"%seconds)
 	steps.append("Return to extraction" if extract else "Finish at relay")
-	route_label.text="  →  ".join(steps)
+	route_label.text="  >  ".join(steps)
 	route_hint.text="Stay within 5 m while transmitting. Aim the flashlight at the threat to stop it."
 	route_hint.visible=seconds>0
 	if active_mode!=0: return
@@ -249,8 +496,18 @@ func play_selected() -> void:
 
 func change(mode: String,id: String,value: Variant) -> void:
 	if syncing or active_mode!=0: return
-	draft[mode][id]=value
-	draft[mode]=Rules.validated_mode(mode,draft[mode])
+	var proposed:Dictionary=draft[mode].duplicate(true)
+	proposed[id]=value
+	var clean:=Rules.validated_mode(mode,proposed)
+	if id!="sequence" and proposed.has("sequence") and not clean.has("sequence"):
+		if fields[mode].has(id):
+			syncing=true
+			fields[mode][id].value=draft[mode][id]
+			syncing=false
+		refresh_message()
+		show_error("Your mission uses this setting. Edit the affected steps or choose Use default in Mission Designer first.")
+		return
+	draft[mode]=clean
 	refresh_message()
 
 func reset_mode() -> void:
@@ -269,11 +526,28 @@ func reset_mode() -> void:
 func refresh_message() -> void:
 	var mode: String=Rules.MODE_IDS[tabs.current_tab]
 	var selected:=tabs.current_tab+1
+	refresh_route()
+	refresh_behavior()
+	refresh_ending()
+	for id in Rules.MODE_IDS:
+		objective_titles[id].text="Mission route" if id=="horror" else "Objective"
+		if draft[id].has("sequence"):
+			var count:int=draft[id].sequence.size()
+			objective_titles[id].text="Mission route  ·  %d steps"%count if count>1 else "Mission route  ·  1 step"
+		elif id in ["survival","exploration"]:
+			goal_labels[id].text=Rules.GOALS[id]
+		if id!="ridge" and draft[id].has("sequence"): goal_labels[id].text=mission_summary(id)
 	if active_mode!=0:
 		play_button.text=("Replay" if mission_finished else "Resume") if selected==active_mode else "Play "+Rules.TITLES[tabs.current_tab]
-		message.text="Return to Free Play to change mission rules or atmosphere."
+		edit_button.text="Edit "+Rules.TITLES[tabs.current_tab]+"…"
+		message.text="Editing ends the current run. Your settings and world are kept."
 		return
-	refresh_route()
+	for id in Rules.MODE_IDS:
+		var events:Array=draft[id].get("events",[])
+		event_buttons[id].text=event_title(events)
+		mark_label(event_buttons[id],events!=initial[id].get("events",[]))
+		designer_buttons[id].text="Mission Designer"+(" (%d)"%draft[id].sequence.size() if draft[id].has("sequence") else "")+"…"
+		mark_label(designer_buttons[id],draft[id].get("sequence",[])!=initial[id].get("sequence",[]))
 	var marked:=changed_modes()
 	refresh_markers(marked)
 	var title:String=Rules.TITLES[tabs.current_tab]
@@ -299,7 +573,21 @@ func atmosphere_changed(mode:String) -> bool:
 	var after:Variant=Rules.mode_atmosphere(draft,mode)
 	return typeof(before)!=typeof(after) or before!=after
 
+func mission_summary(mode:String)->String:
+	var catalog:=Rules.Steps.catalog(mode,draft[mode])
+	var names:=PackedStringArray()
+	for token in draft[mode].sequence: names.append(catalog[token].name)
+	return "  >  ".join(names)
+
 func change_label(mode:String) -> String:
+	if initial[mode].get("events",[])!=draft[mode].get("events",[]): return "Mode settings and events" if atmosphere_changed(mode) else "World Events"
+	if initial[mode].get("sequence",[])!=draft[mode].get("sequence",[]): return "Mission settings"
+	if initial[mode].get("anchors",{})!=draft[mode].get("anchors",{}):
+		var a:Dictionary=initial[mode].duplicate()
+		var b:Dictionary=draft[mode].duplicate()
+		a.erase("anchors")
+		b.erase("anchors")
+		return "Gameplay anchors" if a==b and not atmosphere_changed(mode) else "Mode settings and anchors"
 	if not atmosphere_changed(mode): return "Rules"
 	return "Rules and atmosphere" if draft[mode]!=initial[mode] else "Atmosphere"
 
@@ -317,7 +605,14 @@ func refresh_markers(marked:Dictionary) -> void:
 		var mode:String=Rules.MODE_IDS[i]
 		tabs.set_tab_title(i,Rules.TITLES[i]+(" *" if marked.has(mode) else ""))
 		tabs.get_tab_bar().set_tab_tooltip(i,change_label(mode)+" changed" if marked.has(mode) else "")
-		mark_label(atmosphere_labels[mode],atmosphere_changed(mode))
+		var count:int=draft[mode].get("anchors",{}).size()
+		anchor_buttons[mode].text="Gameplay Anchors"+(" (%d)"%count if count else "")+"…"
+		mark_label(anchor_buttons[mode],initial[mode].get("anchors",{})!=draft[mode].get("anchors",{}))
+		var atmosphere_changed_here:=atmosphere_changed(mode)
+		var source:=Rules.atmosphere_source(draft,mode)
+		atmosphere_labels[mode].text="Atmosphere   ·   "+source+(" *" if atmosphere_changed_here else "")
+		atmosphere_labels[mode].tooltip_text="Edits to world lighting also affect this mode." if source=="World lighting" else ("Uses the built-in dark profile." if source=="Horror default" else "This mode keeps its own lighting when the world changes.")
+		refresh_extra(mode)
 		for id in fields[mode]:
 			mark_label(field_labels[mode][id],draft[mode][id]!=initial[mode][id])
 

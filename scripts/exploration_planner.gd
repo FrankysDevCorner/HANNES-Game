@@ -6,12 +6,12 @@ const GroundPlanner=preload("res://scripts/horror_planner.gd")
 const MAP_RES:=64
 const SITE_COUNT:=4
 var error:=""
+var planner:=GroundPlanner.new()
 
 func plan(world: Node3D,builder: RefCounted,settings: Dictionary={}) -> Dictionary:
 	settings=Rules.validated_mode("exploration",settings)
 	error=""
-	var planner:=GroundPlanner.new()
-	var graph:=planner.build_graph(world,builder)
+	var graph:=planner.build_graph(world,builder,settings)
 	if graph.is_empty():
 		error=planner.error
 		return {}
@@ -61,20 +61,24 @@ func plan(world: Node3D,builder: RefCounted,settings: Dictionary={}) -> Dictiona
 	if terrain_map.is_empty():
 		error="Could not sample the imported ground for an exploration map."
 		return {}
-	return {"positions":pts,"edges":graph.edges,"sites":chosen,"names":names,"map_pixels":terrain_map.pixels,"map_resolution":MAP_RES,"map_size":planner.size,"map_min":terrain_map.low,"map_max":terrain_map.high,"rules":settings}
+	var result:={"positions":pts,"edges":graph.edges,"sites":chosen,"names":names,"map_pixels":terrain_map.pixels,"map_resolution":MAP_RES,"map_size":planner.size,"map_min":terrain_map.low,"map_max":terrain_map.high,"rules":settings}
+	if not planner.place_anchors("exploration",result):
+		error=planner.error
+		return {}
+	return result
 
-func build_map(builder: RefCounted,planner: RefCounted) -> Dictionary:
+static func build_map(builder: RefCounted,planner: RefCounted,resolution:int=MAP_RES) -> Dictionary:
 	var heights:=PackedFloat32Array()
-	heights.resize(MAP_RES*MAP_RES)
+	heights.resize(resolution*resolution)
 	var water:=PackedByteArray()
-	water.resize(MAP_RES*MAP_RES)
+	water.resize(resolution*resolution)
 	var low:=INF
 	var high:=-INF
-	for z in MAP_RES:
-		for x in MAP_RES:
-			var uv:=Vector2((x+.5)/MAP_RES,(z+.5)/MAP_RES)
+	for z in resolution:
+		for x in resolution:
+			var uv:=Vector2((x+.5)/resolution,(z+.5)/resolution)
 			var y: float=builder.height_at(uv.x,uv.y)
-			var index:=z*MAP_RES+x
+			var index:=z*resolution+x
 			heights[index]=y
 			if not is_finite(y): continue
 			low=minf(low,y)
@@ -83,11 +87,11 @@ func build_map(builder: RefCounted,planner: RefCounted) -> Dictionary:
 			water[index]=0 if planner.dry(world_xz,y) else 1
 	if not is_finite(low) or not is_finite(high): return {}
 	var pixels:=PackedByteArray()
-	pixels.resize(MAP_RES*MAP_RES*4)
+	pixels.resize(resolution*resolution*4)
 	var span:=maxf(.01,high-low)
-	for z in MAP_RES:
-		for x in MAP_RES:
-			var index:=z*MAP_RES+x
+	for z in resolution:
+		for x in resolution:
+			var index:=z*resolution+x
 			var y:=heights[index]
 			var color:=Color("#24313c")
 			if is_finite(y):
@@ -97,8 +101,8 @@ func build_map(builder: RefCounted,planner: RefCounted) -> Dictionary:
 				else:
 					color=Color("#385d4b").lerp(Color("#bba67b"),t)
 					# Sparse subtle topographic bands (not a navigation layer).
-					var above:=heights[maxi(0,z-1)*MAP_RES+x]
-					var left:=heights[z*MAP_RES+maxi(0,x-1)]
+					var above:=heights[maxi(0,z-1)*resolution+x]
+					var left:=heights[z*resolution+maxi(0,x-1)]
 					if span>.25 and ((is_finite(above) and floorf((above-low)/span*10)!=floorf(t*10)) or (is_finite(left) and floorf((left-low)/span*10)!=floorf(t*10))):
 						color=color.darkened(.16)
 			pixels[index*4]=roundi(color.r*255)

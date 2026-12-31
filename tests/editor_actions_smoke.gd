@@ -60,6 +60,8 @@ func run()->void:
 	app.open_asset_panel()
 	await settle()
 	var p:Control=app.asset_panel
+	if p.vegetation_mode: p.vegetation_panel.advanced_button.button_pressed=true
+	await settle()
 	await audit(p,p.close_button,[p.apply_button],[p.vegetation_panel.optimize_button] if p.vegetation_mode else [],"Assets & Vegetation",[p.toolbar,p.dock])
 	check(p.close_button.text=="Cancel" and p.apply_button.text=="Apply","world labels")
 	p.close_button.pressed.emit()
@@ -76,12 +78,16 @@ func run()->void:
 	await settle()
 	check(app.asset_panel==null and app.world_scale==width and app.snapshot==snap,"size Cancel discards draft")
 	app.open_asset_panel()
+	app.asset_panel.browse_button.pressed.emit()
+	await settle()
 	app.asset_panel.create_pack_button.pressed.emit()
 	await settle()
 	var pack:Control=app.asset_panel.pack_studio
 	await audit(pack,pack.close_button,[pack.install_button],[pack.export_button],"Asset Packs",[pack.tabs,pack.status])
 	check(not app.asset_panel.footer.visible and not app.asset_panel.close_button.is_visible_in_tree(),"nested editor hides parent footer")
 	pack.close_button.pressed.emit()
+	await settle()
+	app.asset_panel.browser.back_button.pressed.emit()
 	await settle()
 	check(app.asset_panel.pack_studio==null and app.asset_panel.footer.visible,"Back restores parent action row")
 	app.asset_panel.close_button.pressed.emit()

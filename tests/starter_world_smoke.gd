@@ -28,9 +28,9 @@ func run()->void:
 	var bytes:=FileAccess.get_file_as_bytes(fixture_dir.path_join("studio-two-vegetation-overlap.zip"))
 	check(await app.import_studio_world(bytes),"fresh actual Studio world with two zones")
 	if app.current_world==null:quit(1);return
-	check(app.game_mode==0 and load("res://scripts/game_rules.gd").MODE_IDS.size()==4 and app.rules_button.text=="Game Modes","Free Play is still mode zero, four missions intact")
+	check(app.game_mode==0 and load("res://scripts/game_rules.gd").MODE_IDS.size()==5 and app.rules_button.text=="Game Modes","Free Play is still mode zero, five missions intact")
 	check([app.map_size_button.text,app.asset_button.text,app.rules_button.text,app.environment_button.text,app.audio_button.text]==["Map Size & Height","Assets & Vegetation","Game Modes","Environment","Audio"],"consistent short navigation names")
-	check(app.pack_id=="default" and app.asset_library.packs.packs.default.name=="HANNES Standard" and app.asset_library.catalog.entries().size()==118,"built-in standard catalog available without installation")
+	check(app.pack_id=="default" and app.asset_library.packs.packs.default.name=="Ember Vale" and app.asset_library.catalog.entries().size()==118,"built-in standard catalog available without installation")
 	var mix:Dictionary=app.vegetation_mix.duplicate(true)
 	check(mix.size()==2 and mix==Veg.starter_mix(app.source_world),"every authored zone receives its own initial recipe")
 	var counts:Dictionary=app.current_world.get_node("Vegetation").get_meta("scatter_category_counts",{})

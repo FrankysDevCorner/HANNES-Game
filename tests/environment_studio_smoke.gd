@@ -93,7 +93,8 @@ func run() -> void:
 	var original_key:String=app.rules_key
 	check(app.environment_profile==fallback and environment_matches(world,fallback),"Cloudy Day is the new default")
 	check(texture_valid(world.get_node("Environment").environment.sky),"default sky has embedded full panorama")
-	check(app.environment_button.visible and app.navigation.visible,"direct environment entry")
+	app.tools_button.pressed.emit()
+	check(app.environment_button.is_visible_in_tree() and app.navigation.visible,"Environment in Edit World")
 	app.environment_button.pressed.emit()
 	await settle()
 	var panel:Control=app.environment_panel

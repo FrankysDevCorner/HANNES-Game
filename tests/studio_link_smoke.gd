@@ -146,7 +146,8 @@ func run() -> void:
 	check(current_water!=null and current_water.get_child_count()==2 and app.current_world.get_node("Buildings").get_child_count()==1 and app.current_world.get_node("Bridges").get_child_count()==1,"Water, bridge and building preserved")
 	# R57 exposes seven contextual actions in a single navigation bar.
 	var controls: Array[Node] = app.navigation.find_children("*","Button",true,false)
-	check(controls.size()==7 and controls.has(app.map_size_button) and controls.has(app.asset_button) and controls.has(app.rules_button) and controls.has(app.resume_button) and controls.has(app.environment_button) and controls.has(app.audio_button) and controls.has(app.graphics_button) and app.navigation.visible and app.game_mode==0 and app.find_children("*","FileDialog",true,false).is_empty(),"Linked world exposes the seven contextual navigation actions and no file picker")
+	var tools:Array[Node]=app.world_tools.find_children("*","Button",true,false)
+	check(controls.size()==5 and controls.has(app.map_size_button) and controls.has(app.tools_button) and controls.has(app.rules_button) and controls.has(app.resume_button) and tools.size()==3 and tools.has(app.asset_button) and tools.has(app.environment_button) and tools.has(app.audio_button) and controls.has(app.graphics_button) and app.navigation.visible and app.game_mode==0 and app.find_children("*","FileDialog",true,false).is_empty(),"Linked world exposes five main actions and three grouped world tools and no file picker")
 
 	await close_client(ws)
 	# A second transfer in play mode reuses the same session code.

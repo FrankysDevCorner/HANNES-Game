@@ -269,7 +269,7 @@ static func maximum_density(mixes:Dictionary,categories:Array)->float:
 			result=maxf(result,float(recipe.densities[cat])*.01)
 	return result
 
-static func populate_legacy(builder: RefCounted,parent: Node3D,spec: Dictionary,spawn: Vector3) -> void:
+static func populate_legacy(builder: RefCounted,parent: Node3D,spec: Dictionary,spawn: Vector3,visual_only:=false) -> void:
 	var size := Vector2(float(spec.terrain.size_x),float(spec.terrain.size_z))
 	var protected := protections(spec,size)
 	var rng := RandomNumberGenerator.new()
@@ -353,6 +353,7 @@ static func populate_legacy(builder: RefCounted,parent: Node3D,spec: Dictionary,
 			batch(builder,chunk,"UpperCrowns",upper,trees,3.95)
 		else:
 			GameAssets.forest_sector(builder,chunk,stylized,trees)
+		if visual_only: continue
 		var body := StaticBody3D.new()
 		builder.attach(chunk,body,"TrunkCollisions")
 		for i in trees.size():
@@ -401,8 +402,10 @@ static func terrain_rectangles(builder: RefCounted,size: Vector2) -> Array[Rect2
 	if rects.is_empty(): rects.append(Rect2(-size*.5,size))
 	return rects
 
-static func populate(builder: RefCounted,parent: Node3D,spec: Dictionary,spawn: Vector3) -> void:
-	populate_legacy(builder,parent,spec,spawn)
+static func populate(builder: RefCounted,parent: Node3D,spec: Dictionary,spawn: Vector3,preview:RefCounted=null) -> void:
+	populate_legacy(builder,parent,spec,spawn,preview!=null)
+	# Only the editor preview yields. All gameplay and export builds remain synchronous.
+	var deadline:=Time.get_ticks_usec()+6500 if preview!=null else 0
 	var mixes: Dictionary = spec.get("game_vegetation_mix",{})
 	if mixes.is_empty(): return
 	var pools: Dictionary = spec.get("game_vegetation_pools",{})
@@ -501,6 +504,15 @@ static func populate(builder: RefCounted,parent: Node3D,spec: Dictionary,spawn: 
 				cell_order[i]=cell_order[j]
 				cell_order[j]=swap
 		for visit in visits:
+			if preview!=null and visit%64==0 and Time.get_ticks_usec()>=deadline:
+				preview.report(family,visit,visits)
+				var before_yield:=Time.get_ticks_usec()
+				await preview.tree.process_frame
+				if preview.cancelled: return
+				# Slow rendering should not starve the preview. Limit each
+				# slice to half the wait between frames, with a hard ceiling.
+				var now:=Time.get_ticks_usec()
+				deadline=now+clampi((now-before_yield)>>1,6500,60000)
 			if expanded and family_placed>=cap: break
 			var ordinal:=cell_order[visit] if shuffle else visit
 			var cell_index:=cells[ordinal] if expanded else ordinal
@@ -571,7 +583,7 @@ static func populate(builder: RefCounted,parent: Node3D,spec: Dictionary,spawn: 
 		if groups.is_empty(): continue
 		var layer: Node3D = builder.group(parent,family.replace("&","and"))
 		var collision_bodies:={}
-		var collidable:=family=="Trees" or family=="Rocks"
+		var collidable:=preview==null and (family=="Trees" or family=="Rocks")
 		for sector in groups:
 			var use_instances:=sector is Vector4i
 			var chunk_name: String = "Terrain_%03d_%s_%d_%d"%[sector.x,Config.CATEGORIES[sector.w],sector.y,sector.z] if use_instances else "Sector_%d_%d"%[sector.x,sector.y]

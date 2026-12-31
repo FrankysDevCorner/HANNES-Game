@@ -183,6 +183,39 @@ func clear_spawn(p: Vector3) -> bool:
 				return false
 	return true
 
+# Sample the actual chunk colliders once, before the player enters the tree.
+# Measure the visible terrain in a fan so a narrow gap cannot win on its own.
+func view_distance(eye:Vector3, heading:float) -> float:
+	var direction:=Vector3.FORWARD.rotated(Vector3.UP,heading)
+	var ray:=PhysicsRayQueryParameters3D.create(eye,eye+direction*30.0,TERRAIN_LAYER)
+	var hit:=world.get_world_3d().direct_space_state.intersect_ray(ray)
+	var distance:=30.0 if hit.is_empty() else eye.distance_to(hit.position)
+	# Empty space outside the playable footprint is not an open valley.
+	for axis in [0,2]:
+		if absf(direction[axis])<0.0001: continue
+		var edge:float=bounds.end[axis] if direction[axis]>0.0 else bounds.position[axis]
+		distance=minf(distance,(edge-eye[axis])/direction[axis])
+	return maxf(distance,0.0)
+
+func open_spawn_heading(pos:Vector3) -> float:
+	var eye:=pos+Vector3.UP*1.6
+	var front:=view_distance(eye,0.0)
+	if front>=8.0: return 0.0
+	const COUNT:=24
+	var distances:Array[float]=[front]
+	for i in range(1,COUNT):
+		distances.append(view_distance(eye,TAU*i/COUNT))
+	var best:=0
+	var best_score:=0.0
+	for i in COUNT:
+		var near_side:=minf(distances[(i+1)%COUNT],distances[(i+COUNT-1)%COUNT])
+		var score:=0.5*distances[i]+0.5*near_side
+		if i==0: best_score=score
+		if distances[i]>front+2.0 and score>best_score:
+			best=i
+			best_score=score
+	return wrapf(360.0*best/COUNT,-180.0,180.0)
+
 func complete() -> bool:
 	# Called with candidate in the scene tree after physics synchronization.
 	var choices: Array = [spec.spawn]
@@ -210,7 +243,10 @@ func complete() -> bool:
 			continue
 		if p != spec.spawn:
 			warnings.append("Spawn moved to nearby walkable ground.")
-		finish_world(pos)
+		var heading:=float(spec.get("spawn_yaw",0))
+		if p!=spec.spawn and spec.get("auto_spawn_view",false) and heading==0.0:
+			heading=open_spawn_heading(pos)
+		finish_world(pos,heading)
 		return true
 	error = "No safe player spawn found on the imported GLB terrain."
 	return false

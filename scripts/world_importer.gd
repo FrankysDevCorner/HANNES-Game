@@ -182,6 +182,8 @@ func features(m: Dictionary, allow_models := false) -> Dictionary:
 	var spawn: Variant = m.get("spawn", [0.5, 0.5])
 	if not point(spawn):
 		return fail("Invalid spawn position.")
+	if m.has("auto_spawn_view") and not m.auto_spawn_view is bool:
+		return fail("Invalid automatic spawn view.")
 	if not number(m.get("spawn_yaw",0), -180, 180):
 		return fail("Invalid spawn yaw.")
 	var title: Variant = m.get("name", "Imported world")

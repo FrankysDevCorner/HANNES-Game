@@ -14,6 +14,8 @@ const ActionPlanner = preload("res://scripts/action_planner.gd")
 const ActionMode = preload("res://scripts/action_mode.gd")
 const SurvivalPlanner = preload("res://scripts/survival_planner.gd")
 const SurvivalMode = preload("res://scripts/survival_mode.gd")
+const RidgePlanner=preload("res://scripts/ridge_planner.gd")
+const RidgeMode=preload("res://scripts/ridge_mode.gd")
 const ExplorationPlanner = preload("res://scripts/exploration_planner.gd")
 const ExplorationMode = preload("res://scripts/exploration_mode.gd")
 const GameRules = preload("res://scripts/game_rules.gd")
@@ -73,14 +75,26 @@ var ui_root: Control
 var navigation: PanelContainer
 var navigation_row: HBoxContainer
 var resume_button: Button
+var tools_button: Button
+var world_tools: PanelContainer
+var tools_list: VBoxContainer
+var world_divider: VSeparator
+var editor_return: Button
+var play_hint_time:=0.0
+var played_free:=false
 var mode_confirmation: ConfirmationDialog
 var pending_mode:=-1
+var pending_edit_tab:=-1
+var pending_events:=false
+var last_mode_tab:=0
 var nav_state: Array=[]
 var asset_button: Button
 var map_size_button: Button
 var asset_panel: Control
 var rules_button: Button
 var rules_panel: Control
+var anchors_panel: Control
+var designer_panel: Control
 var mode_menu_state: Dictionary={}
 var graphics_button: Button
 var graphics_panel: Control
@@ -104,6 +118,7 @@ var mode_rules: Dictionary=GameRules.defaults()
 var horror: Node3D
 var action: Node3D
 var survival: Node3D
+var ridge:Node3D
 var exploration: Node3D
 var game_mode:=0
 var discard_dialog:ConfirmationDialog
@@ -117,23 +132,28 @@ var state_mode:=-1
 # Only the active editor owns Cancel. An atmosphere opened from Game Modes
 # must neither close nor discard the parent draft.
 func active_editor()->Control:
+	if is_instance_valid(anchors_panel): return anchors_panel
+	if is_instance_valid(designer_panel): return designer_panel
 	if is_instance_valid(environment_panel): return environment_panel
 	if is_instance_valid(audio_panel): return audio_panel
 	if is_instance_valid(graphics_panel): return graphics_panel
 	if is_instance_valid(asset_panel):
 		if is_instance_valid(asset_panel.pack_studio): return asset_panel.pack_studio
+		if is_instance_valid(asset_panel.browser): return asset_panel.browser
 		return asset_panel
-	if is_instance_valid(rules_panel): return rules_panel
+	if is_instance_valid(rules_panel):
+		return rules_panel.event_panel if is_instance_valid(rules_panel.event_panel) else rules_panel
 	return null
 
 func changed_draft(panel:Control)->bool:
 	if not is_instance_valid(panel): return false
 	if panel==graphics_panel: return panel.draft!=graphics_config
-	if panel==environment_panel or panel==rules_panel: return panel.draft!=panel.initial
+	if panel==environment_panel: return panel.has_changes()
+	if panel==rules_panel or panel==anchors_panel or panel==designer_panel: return panel.draft!=panel.initial
 	if panel==audio_panel:
 		return panel.draft!=panel.initial or SoundLibrary.manifest(panel.sound_draft)!=SoundLibrary.manifest(panel.sound_initial)
 	if panel==asset_panel:
-		return (panel.choices!=anchor_choices or panel.transforms!=anchor_transforms or panel.profile!=forest_profile
+		return (panel.library!=asset_library or panel.choices!=anchor_choices or panel.transforms!=anchor_transforms or panel.profile!=forest_profile
 			or panel.pack_id!=pack_id or panel.vegetation_mix!=vegetation_mix
 			or panel.vegetation_panel.render_settings!=render_settings
 			or not is_equal_approx(panel.size_panel.scale_factor,world_scale)
@@ -149,14 +169,20 @@ func request_editor_close()->void:
 	var panel:=active_editor()
 	if busy or discard_dialog.visible or panel==null or pack_import_active(): return
 	commit_numeric_input()
-	if is_instance_valid(asset_panel) and panel==asset_panel.pack_studio:
+	if is_instance_valid(asset_panel) and (panel==asset_panel.pack_studio or panel==asset_panel.browser):
 		panel.request_close()
 		return
 	if not changed_draft(panel):
 		finish_editor(panel)
 		return
 	discard_target=panel
-	if panel==rules_panel:
+	if is_instance_valid(rules_panel) and panel==rules_panel.event_panel:
+		discard_dialog.dialog_text="Discard these events? Your other Game Modes edits will stay open."
+	elif panel==designer_panel:
+		discard_dialog.dialog_text="Discard these mission changes? Your other Game Modes edits will stay open."
+	elif panel==anchors_panel:
+		discard_dialog.dialog_text="Discard these positions and return to your mission draft?" if is_instance_valid(designer_panel) else "Discard these anchor changes? Your other Game Modes edits will stay open."
+	elif panel==rules_panel:
 		discard_dialog.dialog_text="Discard changes to these game modes?\n"+"\n".join(panel.changed_modes().values())
 	elif panel==environment_panel and not mode_environment_target.is_empty():
 		discard_dialog.dialog_text="Discard this atmosphere preview?\nYour other Game Modes edits will stay open."
@@ -167,7 +193,10 @@ func request_editor_close()->void:
 
 func finish_editor(panel:Control)->void:
 	if not is_instance_valid(panel) or panel!=active_editor() or busy: return
-	if panel==environment_panel: close_environment_panel()
+	if is_instance_valid(rules_panel) and panel==rules_panel.event_panel: rules_panel.close_events()
+	elif panel==designer_panel: close_designer()
+	elif panel==anchors_panel: close_anchors()
+	elif panel==environment_panel: close_environment_panel()
 	elif panel==audio_panel: close_audio_panel()
 	elif panel==graphics_panel: close_graphics_panel()
 	elif panel==asset_panel: close_asset_panel()
@@ -181,6 +210,10 @@ func portable_settings()->Dictionary:
 func refresh_revision()->void:
 	var settings:=portable_settings()
 	settings["sounds"]=SoundLibrary.manifest(sound_records)
+	var hashes:={}
+	for id in SavedWorld.required_packs(pack_id,anchor_choices):
+		hashes[id]=asset_library.packs.packs.get(id,{}).get("digest","")
+	if not hashes.is_empty(): settings["packs"]=hashes
 	state_revision=JSON.stringify(SavedWorld.encode(settings),"",true,true).sha256_text()
 	state_mode=game_mode
 
@@ -202,6 +235,7 @@ func session_state()->Dictionary:
 	var editor:=active_editor()
 	if state_revision.is_empty() or state_mode!=game_mode: refresh_revision()
 	var dirty:=changed_draft(editor)
+	if is_instance_valid(designer_panel) and editor!=designer_panel: dirty=dirty or changed_draft(designer_panel)
 	if is_instance_valid(rules_panel) and editor!=rules_panel: dirty=dirty or changed_draft(rules_panel)
 	if is_instance_valid(asset_panel) and editor!=asset_panel: dirty=dirty or changed_draft(asset_panel)
 	return {"editor":editor!=null,"draft":dirty,"busy":busy or pack_import_active() or optimization_active or (is_instance_valid(mode_confirmation) and mode_confirmation.visible),"revision":state_revision,"name":world_title.left(80),"dimensions":dimension_summary(),"source":import_revision}
@@ -259,7 +293,7 @@ func _ready() -> void:
 	hint.offset_top=-36
 	hint.offset_bottom=-8
 	hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	hint.text = "Click to play  •  WASD move  •  Shift sprint  •  Space jump  •  R reset  •  Esc menu"
+	hint.text = "WASD move  •  Shift sprint  •  Space jump  •  R reset  •  Esc menu"
 	hint.add_theme_color_override("font_outline_color",Color("#152229"))
 	hint.add_theme_constant_override("outline_size",6)
 	hint.hide()
@@ -394,7 +428,7 @@ func accept_world(data: Dictionary) -> bool:
 		state_revision=""
 	return ok
 
-func commit_world(candidate: Node3D,data: Dictionary, messages: Array[String],atmosphere:Dictionary={},audio:Dictionary={},sounds:Dictionary={}) -> bool:
+func commit_world(candidate: Node3D,data: Dictionary, messages: Array[String],atmosphere:Dictionary={},audio:Dictionary={},sounds:Dictionary={},replacement:RefCounted=null) -> bool:
 	if atmosphere.is_empty(): atmosphere=EnvironmentProfiles.defaults()
 	if audio.is_empty(): audio=AudioProfiles.defaults()
 	if not EnvironmentLighting.apply(candidate,atmosphere):
@@ -410,16 +444,25 @@ func commit_world(candidate: Node3D,data: Dictionary, messages: Array[String],at
 		candidate.free()
 		status.text = "Could not pack generated world."
 		return false
+	if replacement!=null and replacement!=asset_library:
+		var changes:=preload("res://scripts/pack_changes.gd").new()
+		if not changes.commit(asset_library.packs,replacement.packs):
+			candidate.free()
+			status.text=changes.error
+			return false
+		asset_library=replacement
 	if is_instance_valid(current_world):
 		AudioMixer.stop_all(current_world)
 		if current_world.get_parent() == self:
 			remove_child(current_world)
 		current_world.queue_free()
 	current_world = candidate
+	last_mode_tab=0
 	game_mode=0
 	horror=null
 	action=null
 	survival=null
+	ridge=null
 	exploration=null
 	if current_world.get_parent() != self:
 		add_child(current_world)
@@ -455,6 +498,8 @@ func refresh_asset_controls() -> void:
 	pending_mode=-1
 	mode_menu_state.clear()
 	if is_instance_valid(mode_confirmation): mode_confirmation.hide()
+	pending_edit_tab=-1
+	pending_events=false
 	if is_instance_valid(audio_panel):
 		audio_panel.hide()
 		audio_panel.queue_free()
@@ -464,6 +509,11 @@ func refresh_asset_controls() -> void:
 		environment_panel.queue_free()
 	environment_panel=null
 	mode_environment_target=""
+	if is_instance_valid(designer_panel): designer_panel.queue_free()
+	designer_panel=null
+	if is_instance_valid(anchors_panel):
+		anchors_panel.queue_free()
+	anchors_panel=null
 	if is_instance_valid(rules_panel):
 		rules_panel.hide()
 		rules_panel.queue_free()
@@ -477,6 +527,14 @@ func refresh_asset_controls() -> void:
 		navigation.hide()
 		navigation.queue_free()
 	navigation=null
+	if is_instance_valid(world_tools):
+		world_tools.hide()
+		world_tools.queue_free()
+	world_tools=null
+	tools_button=null
+	editor_return=null
+	played_free=false
+	play_hint_time=0.0
 	nav_state=[]
 	asset_button=null
 	map_size_button=null
@@ -495,21 +553,35 @@ func refresh_asset_controls() -> void:
 	navigation_row=HBoxContainer.new()
 	navigation_row.add_theme_constant_override("separation",8)
 	navigation.add_child(navigation_row)
-	rules_button=nav_button("Game Modes",open_rules_panel,"GameModes")
-	rules_button.tooltip_text="Choose a mode and configure mission settings (F3)."
-	map_size_button=nav_button("Map Size & Height",open_map_size_panel,"MapSize")
-	map_size_button.tooltip_text="Adjust the terrain footprint in metres and the elevation range independently."
-	asset_button=nav_button("Assets & Vegetation",open_asset_panel,"WorldAssets")
-	asset_button.tooltip_text="Choose models, edit vegetation, import or create an asset pack (F2)."
-	environment_button=nav_button("Environment",open_environment_panel,"EnvironmentStudio")
-	environment_button.tooltip_text="Configure sky, lighting, fog and reusable atmosphere presets (F4)."
-	audio_button=nav_button("Audio",open_audio_panel,"AudioStudio")
-	audio_button.tooltip_text="Mix ambient sound for the world and individual game modes (F5)."
-	graphics_button=nav_button("Graphics",open_graphics_panel,"Graphics")
-	graphics_button.tooltip_text="Local display settings for all game modes."
 	resume_button=nav_button("Play",resume_play,"ResumePlay")
 	StudioTheme.primary(resume_button)
-	resume_button.tooltip_text="Capture the mouse and play. Press Esc to return to the menu."
+	resume_button.tooltip_text="Click to play. WASD to move, Shift to sprint, Space to jump, R to reset, Esc for menu."
+	rules_button=nav_button("Game Modes",open_rules_panel,"GameModes")
+	rules_button.tooltip_text="Choose a mode and configure mission settings (F3)."
+	world_divider=VSeparator.new()
+	navigation_row.add_child(world_divider)
+	map_size_button=nav_button("Map Size & Height",open_map_size_panel,"MapSize")
+	map_size_button.tooltip_text="Adjust the terrain footprint in metres and the elevation range independently."
+	tools_button=nav_button("Edit World",toggle_world_tools,"EditWorld")
+	tools_button.alignment=HORIZONTAL_ALIGNMENT_LEFT
+	tools_button.custom_minimum_size.x=114
+	tools_button.draw.connect(draw_tools_indicator)
+	tools_button.tooltip_text="Assets & Vegetation, Environment and Audio"
+	tools_button.toggle_mode=true
+	navigation_row.add_child(VSeparator.new())
+	graphics_button=nav_button("Graphics",open_graphics_panel,"Graphics")
+	graphics_button.tooltip_text="Display settings for this device."
+	world_tools=PanelContainer.new()
+	world_tools.name="WorldTools"
+	world_tools.hide()
+	world_tools.add_theme_stylebox_override("panel",StudioTheme.surface(StudioTheme.BG,StudioTheme.BORDER,7))
+	ui_root.add_child(world_tools)
+	tools_list=VBoxContainer.new()
+	tools_list.add_theme_constant_override("separation",4)
+	world_tools.add_child(tools_list)
+	asset_button=world_tool("Assets & Vegetation",open_asset_panel,"WorldAssets","F2")
+	environment_button=world_tool("Environment",open_environment_panel,"EnvironmentStudio","F4")
+	audio_button=world_tool("Audio",open_audio_panel,"AudioStudio","F5")
 	if not is_instance_valid(mode_confirmation):
 		mode_confirmation=ConfirmationDialog.new()
 		mode_confirmation.title="Change game mode?"
@@ -529,36 +601,101 @@ func nav_button(caption: String,callback: Callable,id: String) -> Button:
 	navigation_row.add_child(button)
 	return button
 
+# Draw the disclosure arrow without relying on glyphs in the web font.
+func draw_tools_indicator()->void:
+	var center:=Vector2(tools_button.size.x-15,tools_button.size.y*0.5)
+	var dy:float=-2.0 if tools_button.button_pressed else 2.0
+	tools_button.draw_polyline(PackedVector2Array([center+Vector2(-4,-dy),center+Vector2(0,dy),center+Vector2(4,-dy)]),StudioTheme.TEXT,1.8,true)
+
+func world_tool(caption:String,callback:Callable,id:String,key:String)->Button:
+	var button:=Button.new()
+	button.name=id
+	button.text=caption
+	button.alignment=HORIZONTAL_ALIGNMENT_LEFT
+	button.custom_minimum_size=Vector2(235,36)
+	button.pressed.connect(callback)
+	tools_list.add_child(button)
+	var shortcut:=Label.new()
+	shortcut.text=key
+	shortcut.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	StudioTheme.muted(shortcut)
+	button.add_child(shortcut)
+	shortcut.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	shortcut.position.x-=12
+	return button
+
+func hide_world_tools(restore_focus:=false)->void:
+	if not is_instance_valid(world_tools): return
+	world_tools.hide()
+	tools_button.set_pressed_no_signal(false)
+	tools_button.queue_redraw()
+	if restore_focus and tools_button.is_visible_in_tree(): tools_button.grab_focus()
+
+func toggle_world_tools()->void:
+	if world_tools.visible:
+		hide_world_tools(true)
+		return
+	if busy or game_mode!=0 or not navigation.visible: return
+	world_tools.show()
+	tools_button.set_pressed_no_signal(true)
+	tools_button.queue_redraw()
+	world_tools.reset_size()
+	world_tools.position=Vector2(maxf(navigation.position.x,tools_button.global_position.x+tools_button.size.x-world_tools.size.x),navigation.position.y+navigation.size.y+5)
+	var first:=asset_button if asset_button.visible else environment_button
+	first.grab_focus()
+
 func active_mission() -> Node3D:
 	match game_mode:
 		1: return horror
 		2: return action
 		3: return survival
 		4: return exploration
+		5: return ridge
 	return null
 
 # Only the active mission chooser uses this route. The Free Play editor
 # uses the existing apply_mode_rules transaction before starting a mission.
 func request_mode(index: int) -> void:
-	if busy or game_mode==0 or not is_instance_valid(rules_panel) or not is_instance_valid(active_mission()) or index<0 or index>4 or pending_mode>=0: return
+	if busy or game_mode==0 or not is_instance_valid(rules_panel) or not is_instance_valid(active_mission()) or index<0 or index>GameRules.MODE_IDS.size() or pending_mode>=0: return
 	if index==game_mode:
 		close_rules_panel()
 		resume_play()
 		return
 	pending_mode=index
+	mode_confirmation.title="Change game mode?"
 	mode_confirmation.dialog_text="Return to Free Play? Current mission progress will be lost." if index==0 else "Start "+GameRules.TITLES[index-1]+"? Current mission progress will be lost. World and saved settings will be kept."
 	mode_confirmation.ok_button_text="Return to Free Play" if index==0 else "Change mode"
 	mode_confirmation.popup_centered()
 
+# Stage the destination only. Cancelling leaves the paused mission intact.
+func request_mode_edit(tab:int,events_only:=false)->void:
+	if busy or game_mode==0 or pending_mode>=0 or not is_instance_valid(rules_panel): return
+	if tab<0 or tab>=GameRules.MODE_IDS.size() or not is_instance_valid(active_mission()): return
+	pending_mode=0
+	pending_edit_tab=tab
+	pending_events=events_only
+	mode_confirmation.title="Edit "+GameRules.TITLES[tab]+(" events?" if events_only else "?")
+	mode_confirmation.dialog_text="This ends the current "+GameRules.TITLES[game_mode-1]+" run and returns to Free Play. Your world and saved settings are kept."
+	mode_confirmation.ok_button_text="End run and edit"
+	mode_confirmation.popup_centered()
+
 func confirm_mode() -> void:
 	var index:=pending_mode
-	pending_mode=-1
+	var edit_tab:=pending_edit_tab
+	var events_only:=pending_events
+	cancel_mode()
 	if index>=0 and is_instance_valid(rules_panel):
 		close_rules_panel()
-		await select_game_mode(index)
+		var ok:=await select_game_mode(index)
+		if ok and edit_tab>=0 and game_mode==0:
+			last_mode_tab=edit_tab
+			open_rules_panel()
+			if events_only and is_instance_valid(rules_panel): rules_panel.open_events(GameRules.MODE_IDS[edit_tab])
 
 func cancel_mode() -> void:
 	pending_mode=-1
+	pending_edit_tab=-1
+	pending_events=false
 
 func resume_play() -> void:
 	if is_instance_valid(graphics_panel) or is_instance_valid(audio_panel) or is_instance_valid(environment_panel) or busy or is_instance_valid(asset_panel) or is_instance_valid(rules_panel): return
@@ -587,7 +724,21 @@ func update_navigation() -> void:
 	nav_state=state
 	if embedded: publish_session()
 	navigation.visible=not editing and not map_open and not captured and not optimization_active
+	if not navigation.visible or busy or game_mode!=0: hide_world_tools()
+	world_divider.visible=game_mode==0
+	tools_button.visible=game_mode==0 and not editing
+	tools_button.disabled=busy
+	# Show movement help only during the first few seconds of actual Free Play.
+	if captured and game_mode==0 and not played_free and not editing:
+		played_free=true
+		play_hint_time=6.0
+	hint.visible=captured and game_mode==0 and not editing and play_hint_time>0.0
+	if not hint.visible: hint.modulate.a=1.0
 	if editing:
+		if is_instance_valid(rules_panel): editor_return=rules_button
+		elif is_instance_valid(graphics_panel): editor_return=graphics_button
+		elif is_instance_valid(asset_panel) and asset_panel.size_mode: editor_return=map_size_button
+		else: editor_return=tools_button
 		asset_button.hide()
 		map_size_button.hide()
 		rules_button.hide()
@@ -610,13 +761,18 @@ func update_navigation() -> void:
 	audio_button.disabled=busy
 	graphics_button.disabled=busy
 	resume_button.disabled=busy
-	resume_button.text="Replay" if finished else ("Play" if game_mode==0 else "Resume")
+	resume_button.text="Replay" if finished else ("Play" if game_mode==0 and not played_free else "Resume")
 	navigation.reset_size()
-	if game_mode==0:
-		hint.text="WASD move  •  Shift sprint  •  Space jump  •  R reset  •  Esc menu" if captured else "Click the world or Play to start"+("  •  F2 Assets & Vegetation" if not world_key.is_empty() else "")+"  •  F3 Game Modes  •  F4 Environment  •  F5 Audio"
+	if is_instance_valid(editor_return) and not busy:
+		if editor_return.is_visible_in_tree(): editor_return.grab_focus()
+		editor_return=null
 
 func _process(_delta: float) -> void:
 	update_navigation()
+	if hint.visible and play_hint_time>0.0:
+		play_hint_time=maxf(0.0,play_hint_time-_delta)
+		hint.modulate.a=minf(1.0,play_hint_time)
+		if play_hint_time<=0.0: hint.hide()
 	# Poll drafts only while editing. Normal gameplay has no per-frame digest.
 	if embedded and (active_editor()!=null or (is_instance_valid(mode_confirmation) and mode_confirmation.visible) or last_host_state.get("busy",false)):
 		state_interval-=_delta
@@ -682,6 +838,7 @@ func open_asset_panel(size_only:=false) -> void:
 	hint.hide()
 	asset_panel=AssetPanel.new()
 	asset_panel.size_only=size_only
+	asset_panel.terrain=glb_builder
 	ui_root.add_child(asset_panel)
 	asset_panel.configure(asset_library,source_world,anchor_choices,forest_profile,current_world,glb_builder.bounds,anchor_transforms,vegetation_mix,render_settings,pack_id,glb_builder.original_size,world_scale,glb_builder.original_relief,world_height_scale)
 	asset_panel.apply_requested.connect(apply_asset_choices)
@@ -785,7 +942,7 @@ func open_environment_panel() -> void:
 	hint.hide()
 	environment_panel=EnvironmentStudio.new()
 	ui_root.add_child(environment_panel)
-	environment_panel.configure(environment_profile,environment_store,current_world,environment_bounds())
+	environment_panel.configure(environment_profile,environment_store,current_world,environment_bounds(),"",{},mode_rules)
 	environment_panel.preview_requested.connect(preview_environment)
 	environment_panel.apply_requested.connect(apply_environment)
 	environment_panel.close_requested.connect(request_editor_close)
@@ -800,7 +957,7 @@ func open_mode_environment(mode:String) -> void:
 	current_world.get_node("Player").enabled=false
 	environment_panel=EnvironmentStudio.new()
 	ui_root.add_child(environment_panel)
-	environment_panel.configure(profile,environment_store,current_world,environment_bounds(),GameRules.TITLES[GameRules.MODE_IDS.find(mode)],reset)
+	environment_panel.configure(profile,environment_store,current_world,environment_bounds(),GameRules.TITLES[GameRules.MODE_IDS.find(mode)],reset,rules_panel.draft,mode)
 	environment_panel.preview_requested.connect(preview_environment)
 	environment_panel.apply_requested.connect(stage_mode_environment)
 	environment_panel.close_requested.connect(request_editor_close)
@@ -813,7 +970,9 @@ func stage_mode_environment(proposed:Dictionary) -> bool:
 		environment_panel.show_error("Invalid atmosphere.")
 		return false
 	# An unchanged preview must not freeze inherited world lighting into a copy.
-	if proposed!=environment_panel.initial:
+	if environment_panel.restore_link:
+		rules_panel.set_atmosphere(mode_environment_target,null)
+	elif proposed!=environment_panel.initial:
 		rules_panel.set_atmosphere(mode_environment_target,proposed)
 	close_environment_panel()
 	return true
@@ -886,14 +1045,106 @@ func open_rules_panel() -> void:
 	ui_root.add_child(rules_panel)
 	var finished:bool=is_instance_valid(mission) and game_mode!=4 and mission.outcome!="playing"
 	rules_panel.configure(mode_rules,world_title,environment_store,game_mode,finished)
+	rules_panel.zone_source=event_map_source
 	rules_panel.atmosphere_requested.connect(open_mode_environment)
+	rules_panel.anchors_requested.connect(open_anchors)
+	rules_panel.designer_requested.connect(open_designer)
 	rules_panel.close_requested.connect(request_editor_close)
 	rules_panel.apply_requested.connect(apply_mode_rules)
 	rules_panel.mode_requested.connect(request_mode)
+	rules_panel.edit_requested.connect(request_mode_edit)
+	rules_panel.events_requested.connect(request_mode_edit.bind(true))
+	if game_mode==0: rules_panel.tabs.current_tab=last_mode_tab
 	update_navigation()
 
+func event_map_source(mode:String)->Dictionary:
+	# Sample the active terrain only when an event actually needs the map.
+	if not is_instance_valid(rules_panel) or game_mode!=0 or mode not in GameRules.MODE_IDS: return {}
+	var terrain:RefCounted=glb_builder if current_world.get_meta("geometry","")=="glb" else builder
+	var planner:RefCounted=[HorrorPlanner,ActionPlanner,SurvivalPlanner,ExplorationPlanner,RidgePlanner][GameRules.MODE_IDS.find(mode)].new()
+	var rules:Dictionary=rules_panel.draft[mode].duplicate(true)
+	rules.erase("sequence")
+	rules.erase("events")
+	var layout:Dictionary=planner.plan(current_world,terrain,rules)
+	var ground:RefCounted=planner if mode=="horror" else planner.planner
+	if ground==null or ground.builder==null: return {}
+	return {"ground":ground,"layout":layout,"rules":rules}
+
+func open_designer(mode:String)->void:
+	if busy or game_mode!=0 or not is_instance_valid(rules_panel) or active_editor()!=rules_panel or mode not in GameRules.MODE_IDS: return
+	commit_numeric_input()
+	var terrain:RefCounted=glb_builder if current_world.get_meta("geometry","")=="glb" else builder
+	var planner:RefCounted=[HorrorPlanner,ActionPlanner,SurvivalPlanner,ExplorationPlanner,RidgePlanner][GameRules.MODE_IDS.find(mode)].new()
+	var rules:Dictionary=rules_panel.draft[mode].duplicate(true)
+	rules.erase("sequence")
+	var layout:Dictionary=planner.plan(current_world,terrain,rules)
+	designer_panel=preload("res://scripts/mission_designer.gd").new()
+	ui_root.add_child(designer_panel)
+	rules_panel.hide()
+	var ground:RefCounted=planner if mode=="horror" else planner.planner
+	designer_panel.configure(mode,rules_panel.draft[mode],layout,ground)
+	if layout.is_empty(): designer_panel.show_layout_error(planner.error)
+	designer_panel.close_requested.connect(request_editor_close)
+	designer_panel.accepted.connect(func(): close_designer(true))
+	designer_panel.place_requested.connect(func(slot:String): open_anchors(mode,slot))
+
+func close_designer(accept:=false)->void:
+	if not is_instance_valid(designer_panel) or is_instance_valid(anchors_panel): return
+	if accept:
+		if designer_panel.use.disabled: return
+		var draft:Dictionary=designer_panel.draft
+		rules_panel.change(designer_panel.mode,"sequence",draft.steps.duplicate() if draft.custom else [])
+		if draft.anchors!=designer_panel.initial.anchors:
+			rules_panel.change(designer_panel.mode,"anchors",draft.anchors.duplicate(true))
+	designer_panel.hide()
+	designer_panel.queue_free()
+	designer_panel=null
+	rules_panel.show()
+
+func open_anchors(mode:String,slot:="")->void:
+	if busy or game_mode!=0 or not is_instance_valid(rules_panel) or mode not in GameRules.MODE_IDS or is_instance_valid(anchors_panel): return
+	var settings:Dictionary=rules_panel.draft[mode].duplicate(true)
+	if is_instance_valid(designer_panel):
+		if active_editor()!=designer_panel or designer_panel.mode!=mode or slot.is_empty(): return
+		# The route may still be under construction. Validate it in the
+		# designer against the returned locations, never against an old route.
+		settings.erase("sequence")
+		settings.anchors=designer_panel.draft.anchors.duplicate(true)
+	elif active_editor()!=rules_panel: return
+	commit_numeric_input()
+	var terrain:RefCounted=glb_builder if current_world.get_meta("geometry","")=="glb" else builder
+	var planner:RefCounted=[HorrorPlanner,ActionPlanner,SurvivalPlanner,ExplorationPlanner,RidgePlanner][GameRules.MODE_IDS.find(mode)].new()
+	anchors_panel=preload("res://scripts/gameplay_anchor_panel.gd").new()
+	ui_root.add_child(anchors_panel)
+	rules_panel.hide()
+	anchors_panel.configure(current_world,terrain,planner,mode,settings)
+	if is_instance_valid(designer_panel):
+		designer_panel.hide()
+		anchors_panel.focus_target(slot)
+	anchors_panel.close_requested.connect(request_editor_close)
+	anchors_panel.accepted.connect(func(): close_anchors(true))
+
+func close_anchors(accept:=false)->void:
+	if not is_instance_valid(anchors_panel): return
+	if accept:
+		if anchors_panel.use.disabled: return
+		if is_instance_valid(designer_panel):
+			designer_panel.stage_positions(anchors_panel.draft,anchors_panel.mission,anchors_panel.ground)
+		else:
+			rules_panel.change(anchors_panel.mode,"anchors",anchors_panel.draft.duplicate(true))
+	anchors_panel.hide()
+	anchors_panel.queue_free()
+	anchors_panel=null
+	if is_instance_valid(designer_panel):
+		designer_panel.show()
+		designer_panel.place_button.grab_focus()
+	else:
+		rules_panel.show()
+
 func close_rules_panel() -> void:
+	if is_instance_valid(anchors_panel) or is_instance_valid(designer_panel): return
 	if busy or is_instance_valid(environment_panel) or is_instance_valid(audio_panel) or not is_instance_valid(rules_panel): return
+	last_mode_tab=rules_panel.tabs.current_tab
 	rules_panel.hide()
 	rules_panel.queue_free()
 	rules_panel=null
@@ -912,7 +1163,8 @@ func close_rules_panel() -> void:
 	update_navigation()
 
 func apply_mode_rules(proposed: Dictionary,play_mode: int=0) -> bool:
-	if is_instance_valid(graphics_panel) or is_instance_valid(audio_panel) or is_instance_valid(environment_panel) or busy or game_mode!=0 or not is_instance_valid(current_world) or is_instance_valid(asset_panel) or play_mode<0 or play_mode>4: return false
+	if is_instance_valid(anchors_panel) or is_instance_valid(designer_panel): return false
+	if is_instance_valid(graphics_panel) or is_instance_valid(audio_panel) or is_instance_valid(environment_panel) or busy or game_mode!=0 or not is_instance_valid(current_world) or is_instance_valid(asset_panel) or play_mode<0 or play_mode>GameRules.MODE_IDS.size(): return false
 	var clean:=GameRules.validated(proposed)
 	if clean!=proposed or ((clean!=mode_rules or play_mode==0) and not rules_store.write(rules_key,clean)):
 		if is_instance_valid(rules_panel): rules_panel.show_error("Could not save invalid rules or local preferences.")
@@ -925,14 +1177,15 @@ func apply_mode_rules(proposed: Dictionary,play_mode: int=0) -> bool:
 
 func apply_asset_choices(choices: Dictionary, profile := "", proposed_transforms: Variant = null, proposed_vegetation: Variant = null, proposed_render: Variant = null, proposed_pack := "", proposed_scale: Variant = null, proposed_height: Variant = null) -> bool:
 	if is_instance_valid(graphics_panel) or is_instance_valid(audio_panel) or is_instance_valid(environment_panel) or busy or source_world.is_empty() or is_instance_valid(rules_panel): return false
-	var clean := AssetChoices.validated(source_world,choices,asset_library.catalog)
+	var selected_library:RefCounted=asset_panel.library if is_instance_valid(asset_panel) else asset_library
+	var clean := AssetChoices.validated(source_world,choices,selected_library.catalog)
 	# Reject unexpected indices and unrecognized catalog IDs; UI omits defaults.
 	if clean!=choices:
 		if is_instance_valid(asset_panel): asset_panel.message.text="Invalid asset selection."
 		return false
 	if profile.is_empty(): profile=forest_profile
 	if proposed_pack.is_empty(): proposed_pack=pack_id
-	if not asset_library.packs.has_pack(proposed_pack): return false
+	if not selected_library.packs.has_pack(proposed_pack): return false
 	if proposed_transforms==null: proposed_transforms=anchor_transforms
 	var clean_transforms:=AssetChoices.validated_transforms(source_world,proposed_transforms)
 	if clean_transforms!=proposed_transforms:
@@ -958,16 +1211,16 @@ func apply_asset_choices(choices: Dictionary, profile := "", proposed_transforms
 	if not (proposed_height is float or proposed_height is int) or clean_height!=proposed_height or not WorldScale.fits_height(glb_builder.original_relief,clean_height):
 		if is_instance_valid(asset_panel): asset_panel.message.text="Choose a height scale between 25% and the map's relief limit."
 		return false
-	if clean==anchor_choices and profile==forest_profile and clean_transforms==anchor_transforms and clean_mix==vegetation_mix and clean_render==render_settings and proposed_pack==pack_id and clean_scale==world_scale and clean_height==world_height_scale:
+	if selected_library==asset_library and clean==anchor_choices and profile==forest_profile and clean_transforms==anchor_transforms and clean_mix==vegetation_mix and clean_render==render_settings and proposed_pack==pack_id and clean_scale==world_scale and clean_height==world_height_scale:
 		close_asset_panel()
 		return true
-	var prepared := asset_library.prepare_world(source_world,clean,profile,clean_transforms,clean_mix,clean_render,proposed_pack,clean_scale,clean_height)
+	var prepared:Dictionary = selected_library.prepare_world(source_world,clean,profile,clean_transforms,clean_mix,clean_render,proposed_pack,clean_scale,clean_height)
 	if prepared.is_empty():
-		if is_instance_valid(asset_panel): asset_panel.message.text=asset_library.error
+		if is_instance_valid(asset_panel): asset_panel.message.text=selected_library.error
 		return false
 	if is_instance_valid(asset_panel): asset_panel.set_waiting(true)
 	var protect_placements:=clean_scale>world_scale or (clean_height!=world_height_scale and not (clean_height==1.0 and clean_scale==1.0))
-	if not await accept_glb(prepared,environment_profile,audio_config,sound_records,protect_placements):
+	if not await accept_glb(prepared,environment_profile,audio_config,sound_records,protect_placements,selected_library):
 		if is_instance_valid(asset_panel):
 			asset_panel.set_waiting(false)
 			asset_panel.message.text=status.text
@@ -988,6 +1241,11 @@ func apply_asset_choices(choices: Dictionary, profile := "", proposed_transforms
 
 func switch_to_experiment() -> void:
 	var restore_atmosphere:=game_mode>0 and GameRules.mode_atmosphere(mode_rules,GameRules.MODE_IDS[game_mode-1]) is Dictionary
+	if is_instance_valid(ridge):
+		ridge.stop()
+		if ridge.get_parent()!=null: ridge.get_parent().remove_child(ridge)
+		ridge.queue_free()
+	ridge=null
 	if is_instance_valid(exploration):
 		exploration.stop()
 		if exploration.get_parent()!=null: exploration.get_parent().remove_child(exploration)
@@ -1022,11 +1280,12 @@ func select_game_mode(index: int) -> bool:
 	if index==0:
 		switch_to_experiment()
 		return true
-	if index not in [1,2,3,4]: return false
-	if game_mode==index and ((index==1 and is_instance_valid(horror)) or (index==2 and is_instance_valid(action)) or (index==3 and is_instance_valid(survival)) or (index==4 and is_instance_valid(exploration))): return true
+	if index<1 or index>GameRules.MODE_IDS.size(): return false
+	if game_mode==index and is_instance_valid(active_mission()): return true
 	if game_mode!=0: switch_to_experiment()
 	if index==2: return await start_action_mode()
 	if index==3: return await start_survival_mode()
+	if index==5: return await start_ridge_mode()
 	if index==4: return await start_exploration_mode()
 	set_busy(true)
 	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
@@ -1039,7 +1298,7 @@ func select_game_mode(index: int) -> bool:
 	var mission:=planner.plan(current_world,terrain_builder,mode_rules.horror)
 	var radio:=asset_library.prepare(asset_library.packs.role("relay",pack_id))
 	var battery:=asset_library.prepare(asset_library.packs.role("battery",pack_id))
-	var actor:=asset_library.prepare(asset_library.packs.role("threat",pack_id))
+	var actor:=asset_library.prepare(asset_library.packs.role("threat",pack_id),pack_id)
 	set_busy(false)
 	if mission.is_empty() or radio.is_empty() or battery.is_empty() or actor.is_empty():
 		status.text=planner.error if mission.is_empty() else "Survival Horror assets could not be loaded."
@@ -1080,7 +1339,7 @@ func start_action_mode() -> bool:
 	var terrain_builder: RefCounted=glb_builder if current_world.get_meta("geometry","")=="glb" else builder
 	var planner:=ActionPlanner.new()
 	var encounter:=planner.plan(current_world,terrain_builder,mode_rules.action)
-	var actor:=asset_library.prepare(asset_library.packs.role("threat",pack_id))
+	var actor:=asset_library.prepare(asset_library.packs.role("threat",pack_id),pack_id)
 	var weapon:=asset_library.prepare(asset_library.packs.role("weapon",pack_id))
 	var ammo:=asset_library.prepare(asset_library.packs.role("ammo",pack_id))
 	var medkit:=asset_library.prepare(asset_library.packs.role("medkit",pack_id))
@@ -1155,6 +1414,62 @@ func start_survival_mode() -> bool:
 	status.hide()
 	update_navigation()
 	return true
+
+func start_ridge_mode() -> bool:
+	set_busy(true)
+	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+	status.position=Vector2(24,72)
+	status.text="Locating crystal veins and uplinks…"
+	status.show()
+	await get_tree().physics_frame
+	var terrain_builder: RefCounted=glb_builder if current_world.get_meta("geometry","")=="glb" else builder
+	var planner:=RidgePlanner.new()
+	var expedition:=planner.plan(current_world,terrain_builder,mode_rules.ridge)
+	var marker:Dictionary={}
+	if asset_library.packs.packs[pack_id].roles.has("relay"):
+		marker=asset_library.prepare(asset_library.packs.role("relay",pack_id))
+	set_busy(false)
+	if expedition.is_empty():
+		status.text=planner.error
+		return false
+	ridge=RidgeMode.new()
+	ridge.name="RidgeMode"
+	ridge.mission=expedition
+	var base: Array=[{"position":Vector3.ZERO,"scale":1.0,"yaw":0.0}]
+	if not marker.is_empty(): ridge.marker_mesh=GameAssets.bake_mesh(marker,base)
+	current_world.add_child(ridge)
+	if not ridge.ready_ok:
+		ridge.queue_free()
+		ridge=null
+		status.text="Could not start Ridge."
+		return false
+	apply_mode_atmosphere(current_world,"ridge")
+	AudioMixer.apply(current_world,AudioProfiles.effective(audio_config,"ridge"),sound_records)
+	game_mode=5
+	if is_instance_valid(asset_button): asset_button.hide()
+	hint.hide()
+	status.hide()
+	update_navigation()
+	return true
+
+func ridge_export_snapshot() -> PackedScene:
+	if not is_instance_valid(ridge) or snapshot==null: return null
+	var root:=snapshot.instantiate()
+	if not apply_mode_atmosphere(root,"ridge") or not AudioMixer.apply(root,AudioProfiles.effective(audio_config,"ridge"),sound_records):
+		root.free()
+		return null
+	var mode:=RidgeMode.new()
+	mode.name="RidgeMode"
+	mode.mission=ridge.mission
+	mode.marker_mesh=ridge.marker_mesh
+	root.add_child(mode)
+	mode.owner=root
+	root.set_meta("bundled_assets",true)
+	root.set_meta("game_mode","ridge")
+	var packed:=PackedScene.new()
+	var result:=packed.pack(root)
+	root.free()
+	return packed if result==OK else null
 
 func start_exploration_mode() -> bool:
 	set_busy(true)
@@ -1291,7 +1606,7 @@ func set_busy(value: bool) -> void:
 	busy = value
 	update_navigation()
 
-func accept_glb(data: Dictionary,atmosphere:Dictionary={},audio:Dictionary={},sounds:Dictionary={},preserve_placements:=false) -> bool:
+func accept_glb(data: Dictionary,atmosphere:Dictionary={},audio:Dictionary={},sounds:Dictionary={},preserve_placements:=false,replacement:RefCounted=null) -> bool:
 	set_busy(true)
 	status.text = "Importing GLB meshes and collisions…"
 	await get_tree().process_frame
@@ -1321,7 +1636,7 @@ func accept_glb(data: Dictionary,atmosphere:Dictionary={},audio:Dictionary={},so
 			add_child(old)
 		status.text = candidate_builder.error
 	else:
-		accepted = commit_world(candidate,candidate_builder.spec.merged({"glb":true}),candidate_builder.warnings,atmosphere,audio,sounds)
+		accepted = commit_world(candidate,candidate_builder.spec.merged({"glb":true}),candidate_builder.warnings,atmosphere,audio,sounds,replacement)
 		if accepted: glb_builder=candidate_builder
 		if not accepted and is_instance_valid(old):
 			add_child(old)
@@ -1332,7 +1647,6 @@ func play(capture: bool = true) -> void:
 	if is_instance_valid(graphics_panel) or busy or not is_instance_valid(current_world):
 		return
 	status.hide()
-	hint.show()
 	current_world.get_node("Player").enabled = true
 	if capture:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -1340,6 +1654,17 @@ func play(capture: bool = true) -> void:
 
 func _input(event: InputEvent) -> void:
 	if discard_dialog.visible: return
+	if is_instance_valid(world_tools) and world_tools.visible:
+		if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+			hide_world_tools(true)
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventMouseButton and event.pressed and not world_tools.get_global_rect().has_point(event.position):
+			if not navigation.get_global_rect().has_point(event.position):
+				# Dismiss without letting the same click capture the pointer.
+				hide_world_tools()
+				get_viewport().set_input_as_handled()
+				return
 	if optimization_active:
 		if event is InputEventKey:
 			if event.pressed and not event.echo and event.keycode==KEY_ESCAPE and is_instance_valid(optimization_button) and not optimization_button.disabled: cancel_optimization()
@@ -1420,6 +1745,7 @@ func save_project(path: String) -> bool:
 		2: export_snapshot=action_export_snapshot()
 		3: export_snapshot=survival_export_snapshot()
 		4: export_snapshot=exploration_export_snapshot()
+		5: export_snapshot=ridge_export_snapshot()
 	var ok := exporter.export_project(export_snapshot,path,game_mode!=0 or (current_world.get_meta("bundled_assets",false) if is_instance_valid(current_world) else false),asset_library.packs.notices(pack_id,anchor_choices),world_title,MAX_PROJECT_BYTES if embedded else 0)
 	set_busy(false)
 	status.text = "Project exported. Extract the ZIP and open project.godot." if ok else exporter.error

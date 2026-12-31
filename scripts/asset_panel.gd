@@ -8,6 +8,7 @@ signal optimize_requested(choices: Dictionary, profile: String, transforms: Dict
 const WorldSizePanel=preload("res://scripts/world_size_panel.gd")
 const StudioTheme=preload("res://scripts/studio_theme.gd")
 const VegetationPanel=preload("res://scripts/vegetation_panel.gd")
+const AssetBrowser=preload("res://scripts/asset_browser.gd")
 const PackStudio=preload("res://scripts/asset_pack_studio.gd")
 const Catalog=preload("res://hannes_assets/catalog.gd")
 const Placement=preload("res://scripts/placement_asset.gd")
@@ -15,7 +16,21 @@ const Builder=preload("res://scripts/world_builder.gd")
 const DOCK_WIDTH:=370.0
 const MIN_SCALE:=.25
 const MAX_SCALE:=4.0
+const Landscape=preload("res://scripts/asset_landscape_preview.gd")
+const Loupe=preload("res://scripts/asset_loupe.gd")
+var editor_fog:=0.0
+var terrain:RefCounted
+var landscape:Landscape
+var landscape_timer:Timer
+var initial_mix:Dictionary
+var initial_profile:String
+var loupe:Loupe
+var category_hint:=""
 var library: RefCounted
+var initial_library:RefCounted
+var edit_pack_button:=Button.new()
+var return_gallery:=false
+var gallery_focus:Control
 var world: Node3D
 var world_bounds:=AABB()
 var records: Array=[]
@@ -27,11 +42,14 @@ var profile:="original"
 var pack_id:="default"
 var initial_pack:="default"
 var pack_picker: OptionButton
+var add_pack:=MenuButton.new()
 var import_pack_button: Button
 var create_pack_button: Button
 var picking_pack:=false
 var no_results: Label
 var pack_studio: Control
+var browser: Control
+var browse_button: Button
 var pack_callback: JavaScriptObject
 var pack_dialog: FileDialog
 var vegetation_mix: Dictionary={}
@@ -42,6 +60,7 @@ var size_panel: VBoxContainer
 var title_label: Label
 var pack_heading: HBoxContainer
 var pack_row: HBoxContainer
+var pack_summary:Label
 var vegetation_panel: VBoxContainer
 var vegetation_button: Button
 var anchors_button: Button
@@ -136,6 +155,12 @@ func _ready() -> void:
 	vegetation_button.toggle_mode=true
 	vegetation_button.pressed.connect(func(): show_vegetation(true))
 	header.add_child(vegetation_button)
+	browse_button=Button.new()
+	browse_button.text="Asset Library"
+	browse_button.tooltip_text="Browse models and import, create or edit asset packs."
+	browse_button.visible=not size_only
+	browse_button.pressed.connect(open_browser)
+	header.add_child(browse_button)
 	var view_spacer:=Control.new()
 	view_spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	header.add_child(view_spacer)
@@ -161,11 +186,9 @@ func _ready() -> void:
 	var dock_body:=VBoxContainer.new()
 	inset(dock,12).add_child(dock_body)
 	pack_heading=HBoxContainer.new()
-	dock_body.add_child(pack_heading)
-	var pack_label:=Label.new()
-	pack_label.text="Asset pack"
-	pack_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	pack_heading.add_child(pack_label)
+	# Keep pack commands alive across visits to the transient gallery.
+	pack_heading.hide()
+	add_child(pack_heading)
 	import_pack_button=Button.new()
 	import_pack_button.text="Import pack…"
 	import_pack_button.tooltip_text="Install an existing .hannespack file on this device."
@@ -178,6 +201,9 @@ func _ready() -> void:
 	pack_heading.add_child(create_pack_button)
 	pack_row=HBoxContainer.new()
 	dock_body.add_child(pack_row)
+	var pack_label:=Label.new()
+	pack_label.text="Asset pack"
+	pack_row.add_child(pack_label)
 	pack_picker=OptionButton.new()
 	pack_picker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	pack_picker.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -185,6 +211,23 @@ func _ready() -> void:
 	pack_row.add_child(pack_picker)
 	pack_picker.fit_to_longest_item=false
 	pack_picker.clip_text=true
+	add_pack.text="Add…"
+	add_pack.focus_mode=Control.FOCUS_ALL
+	add_pack.tooltip_text="Import a .hannespack or build a pack from .glb models."
+	pack_row.add_child(add_pack)
+	var actions_menu:=add_pack.get_popup()
+	actions_menu.add_item("Import pack…",0)
+	actions_menu.add_item("Create pack…",1)
+	actions_menu.id_pressed.connect(func(action:int):
+		if action==0: pick_pack()
+		elif action==1: open_pack_studio())
+	pack_summary=Label.new()
+	pack_summary.add_theme_font_size_override("font_size",14)
+	pack_summary.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	pack_summary.hide()
+	dock_body.add_child(pack_summary)
+	edit_pack_button.pressed.connect(func(): open_pack_studio(pack_id))
+	pack_heading.add_child(edit_pack_button)
 	var layout:=VBoxContainer.new()
 	layout.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	layout.size_flags_vertical=Control.SIZE_EXPAND_FILL
@@ -201,10 +244,15 @@ func _ready() -> void:
 	vegetation_panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	vegetation_panel.changed.connect(func():
 		refresh_forest_choice()
-		message.text="Vegetation changes on Apply.")
+		if not vegetation_panel.recipes.has(str(vegetation_panel.selected)): category_hint=""
+		refresh_loupe()
+		schedule_landscape())
+	vegetation_panel.preview_category.connect(inspect_category)
 	vegetation_panel.zone_selected.connect(func(index:int):
 		refresh_forest_choice()
-		focus_zone(index))
+		focus_zone(index)
+		category_hint=""
+		refresh_loupe())
 	vegetation_panel.optimize_requested.connect(func():
 		if not waiting: optimize_requested.emit(choices.duplicate(true),profile,transforms.duplicate(true),vegetation_mix.duplicate(true),vegetation_panel.render_settings.duplicate(true),pack_id,size_panel.scale_factor,size_panel.height_factor))
 	dock_body.add_child(vegetation_panel)
@@ -280,6 +328,11 @@ func _ready() -> void:
 	asset_list=ItemList.new()
 	asset_list.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	asset_list.item_selected.connect(select_asset)
+	asset_list.gui_input.connect(func(event:InputEvent):
+		if event is InputEventMouseMotion and not waiting:
+			var i:=asset_list.get_item_at_position(event.position,true)
+			if i>=0 and i<filtered.size():
+				loupe.display("Browse",[library.packs.anchor(filtered[i].id,pack_id)],true))
 	content.add_child(asset_list)
 	footer=StudioTheme.preview_footer(self)
 	var actions:=StudioTheme.action_row(inset(footer,8))
@@ -304,6 +357,7 @@ func _ready() -> void:
 
 func configure(asset_library: RefCounted,data: Dictionary,assigned: Dictionary,forest_profile: String,placed_world: Node3D,bounds: AABB,overrides: Dictionary,mixes := {}, rendering := {}, selected_pack := "default", original_size:=Vector2.ZERO, current_scale:=1.0, original_relief:=0.0, current_height:=1.0) -> void:
 	library=asset_library
+	initial_library=asset_library
 	pack_id=selected_pack
 	initial_pack=selected_pack
 	refresh_packs()
@@ -330,6 +384,22 @@ func configure(asset_library: RefCounted,data: Dictionary,assigned: Dictionary,f
 		show_map_size()
 		camera.make_current()
 		return
+	# Distance fog at an aerial editing distance can obscure the entire map.
+	# Override the editor camera only. Close-ups retain the authored density.
+	var sky:=world.get_node_or_null("Environment") as WorldEnvironment
+	if sky!=null and sky.environment!=null and sky.environment.fog_enabled:
+		camera.environment=sky.environment.duplicate()
+		editor_fog=sky.environment.fog_density
+	initial_mix=mixes.duplicate(true)
+	initial_profile=profile
+	landscape_timer=Timer.new()
+	landscape_timer.one_shot=true
+	landscape_timer.timeout.connect(build_landscape)
+	add_child(landscape_timer)
+	loupe=Loupe.new()
+	loupe.factory=preview_model
+	loupe.describe=func(id:String): return "Default crate" if id=="crate" else str(library.catalog.entry(id).get("name",id))
+	marker_layer.add_child(loupe)
 	rebuild_catalog()
 	anchor_picker.add_item("Select an anchor",-1)
 	# The placeholder uses explicit metadata because OptionButton assigns
@@ -349,6 +419,7 @@ func configure(asset_library: RefCounted,data: Dictionary,assigned: Dictionary,f
 			marker.pressed.connect(select_anchor.bind(index))
 			marker_layer.add_child(marker)
 			markers[index]=marker
+	marker_layer.move_child(loupe,-1)
 	anchors_button.visible=not anchors.is_empty() and forest_available
 	if anchors.is_empty(): empty_hint.text="Choose a pack above for game modes. To place individual models or paint vegetation, add Asset Anchors or Vegetation in HANNES Studio."
 	vegetation_button.visible=forest_available and not anchors.is_empty()
@@ -359,18 +430,19 @@ func configure(asset_library: RefCounted,data: Dictionary,assigned: Dictionary,f
 	camera.make_current()
 	message.text="Click a marker • Left-drag to orbit • Right-drag to pan • Scroll to zoom"
 	if anchors.is_empty():
-		message.text="Choose a vegetation zone and category mix • Apply to regenerate" if forest_available else "Choose a pack, then Apply to use it in this world."
+		message.text="Hover a category to inspect its models · Apply to keep changes." if forest_available else "Choose a pack, then Apply to use it in this world."
 	set_process(true)
 
 func show_vegetation(value: bool) -> void:
 	if waiting or size_only: return
 	size_mode=false
 	size_panel.hide()
-	pack_heading.show()
 	pack_row.show()
+	update_pack_hint()
 	vegetation_mode=value and forest_available
+	refresh_loupe()
 	vegetation_panel.visible=vegetation_mode
-	vegetation_panel.optimize_button.visible=vegetation_mode
+	vegetation_panel.optimize_button.visible=vegetation_mode and vegetation_panel.advanced_button.button_pressed
 	anchor_layout.visible=not vegetation_mode
 	anchors_button.set_pressed_no_signal(not vegetation_mode)
 	vegetation_button.set_pressed_no_signal(vegetation_mode)
@@ -382,7 +454,7 @@ func show_vegetation(value: bool) -> void:
 	focus_button.visible=not focus_button.disabled
 	if vegetation_mode:
 		for marker in markers.values(): marker.hide()
-		message.text="Choose a vegetation zone and category mix • Apply to regenerate"
+		message.text="Hover a category to inspect its models · Apply to keep changes."
 		focus_zone(vegetation_panel.selected)
 	else:
 		if not anchors.is_empty(): message.text="Click a marker • Left-drag to orbit • Right-drag to pan • Scroll to zoom"
@@ -405,6 +477,7 @@ func show_map_size() -> void:
 	vegetation_panel.optimize_button.hide()
 	pack_heading.hide()
 	pack_row.hide()
+	pack_summary.hide()
 	size_panel.show()
 	focus_button.hide()
 	message.text="Apply to rebuild · Water follows the terrain"
@@ -480,6 +553,7 @@ func focus_selected() -> void:
 
 func update_camera() -> void:
 	if not is_instance_valid(camera): return
+	if editor_fog>0: camera.environment.fog_density=minf(editor_fog,.095/maxf(.1,distance))
 	camera.h_offset=distance*.18 if dock.visible else 0.0
 	camera.position=target+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance
 	camera.look_at(target,Vector3.UP)
@@ -514,7 +588,7 @@ func select_anchor(index: int) -> void:
 	refresh_controls()
 	refresh_catalog()
 	focus_selected()
-	message.text="Choose a model to preview it in place • Adjust rotation and scale • Apply"
+	message.text="Hover to inspect · Click to place · Apply to keep changes."
 
 func refresh_controls() -> void:
 	if not anchors.has(selected_anchor): return
@@ -523,6 +597,7 @@ func refresh_controls() -> void:
 	rotation_input.value=float(t.rotation)
 	scale_input.value=float(t.scale)
 	var model_name:=name_for(selected_id(selected_anchor))
+	refresh_loupe()
 	model_label.text=model_name
 	model_label.tooltip_text=model_name
 	var label:="Anchor %02d · %s"%[selected_anchor+1,model_name]
@@ -539,19 +614,13 @@ func refresh_catalog() -> void:
 	var tokens:=search.text.strip_edges().to_lower().split(" ",false)
 	var selected:=-1
 	for r in rows:
-		# Keep the stable anchor ID. Show the model this pack actually places.
-		var resolved:String=library.packs.anchor(r.id,pack_id)
-		var mapped:bool=resolved!=r.id
-		var target_row:Dictionary=library.catalog.entry(resolved) if mapped else r
-		var caption:=str(r.name)
-		if mapped: caption+=" → "+str(target_row.get("name",resolved))
-		var haystack:=(caption+" "+str(r.category)+" "+str(r.id)+" "+str(target_row.get("category",""))+" "+resolved).to_lower()
-		if not Array(tokens).all(func(token): return token in haystack): continue
+		var info:=catalog_info(r)
+		if not Array(tokens).all(func(token): return token in info.keywords): continue
 		if r.id==selected_id(selected_anchor): selected=filtered.size()
 		filtered.append(r)
-		var item:=asset_list.add_item(caption)
-		asset_list.set_item_tooltip(item,str(r.category)+" • "+caption)
-		if mapped: asset_list.set_item_custom_fg_color(item,StudioTheme.ACCENT)
+		var item:=asset_list.add_item(info.caption)
+		asset_list.set_item_tooltip(item,str(r.category)+" • "+info.caption)
+		if info.id!=info.resolved: asset_list.set_item_custom_fg_color(item,StudioTheme.ACCENT)
 	no_results.visible=filtered.is_empty()
 	asset_list.visible=not filtered.is_empty()
 	# Searching/filtering is not an edit. Only an explicit row click assigns.
@@ -561,9 +630,11 @@ func refresh_catalog() -> void:
 
 func select_asset(index: int) -> void:
 	if waiting or selected_anchor<0 or index<0 or index>=filtered.size(): return
+	stage_model(filtered[index].id)
+
+func stage_model(id:String)->void:
 	var key:=str(selected_anchor)
 	var before:=selected_id(selected_anchor)
-	var id: String=filtered[index].id
 	if id=="crate": choices.erase(key)
 	else: choices[key]=id
 	if not sync_preview(selected_anchor):
@@ -606,22 +677,35 @@ func clear_preview(index: int) -> void:
 			anchors[index].visible=original_visibility[index]
 		original_visibility.erase(index)
 
+func preview_model(id:String)->Node3D:
+	if id.begins_with("characters."):
+		var info:Dictionary=library.prepare(id,pack_id)
+		if info.is_empty(): return null
+		var rig:Node3D=info.actor.instantiate()
+		rig.set_meta("reference_bounds",info.bounds)
+		return rig
+	if id!="crate": return library.catalog.instantiate(id)
+	var model:=Node3D.new()
+	var builder:=Builder.new()
+	builder.world=model
+	Placement.crate_visual(builder,model,1.0)
+	return model
+
 func sync_preview(index: int) -> bool:
 	var original: Node3D=anchors[index]
 	var id: String=library.packs.anchor(selected_id(index),pack_id)
 	var t:=effective_transform(index,transforms)
 	var old:=effective_transform(index,initial_transforms)
-	if id==library.packs.anchor(str(initial_choices.get(str(index),"crate")),initial_pack) and is_equal_approx(float(t.rotation),float(old.rotation)) and is_equal_approx(float(t.scale),float(old.scale)):
+	var same_source:bool=not id.begins_with("pack.") or library.packs.packs[id.get_slice(".",1)].digest==initial_library.packs.packs.get(id.get_slice(".",1),{}).get("digest","")
+	var preview_key:=id
+	if id.begins_with("characters."):
+		preview_key+="@"+library.packs.design(pack_id)
+		same_source=library.packs.design(pack_id)==initial_library.packs.design(initial_pack)
+	if same_source and id==initial_library.packs.anchor(str(initial_choices.get(str(index),"crate")),initial_pack) and is_equal_approx(float(t.rotation),float(old.rotation)) and is_equal_approx(float(t.scale),float(old.scale)):
 		clear_preview(index)
 		return true
-	if not previews.has(index) or preview_ids[index]!=id:
-		var model: Node3D
-		if id=="crate":
-			model=Node3D.new()
-			var b:=Builder.new()
-			b.world=model
-			Placement.crate_visual(b,model,1.0)
-		else: model=library.catalog.instantiate(id)
+	if not previews.has(index) or preview_ids[index]!=preview_key:
+		var model:=preview_model(id)
 		if model==null: return false
 		# The old preview and real world asset are hidden only after a new
 		# candidate has loaded. No physics or exported scene is modified.
@@ -630,7 +714,7 @@ func sync_preview(index: int) -> bool:
 		holder.add_child(model)
 		editor_scene.add_child(holder)
 		previews[index]=holder
-		preview_ids[index]=id
+		preview_ids[index]=preview_key
 		preview_bounds[index]=Catalog.mesh_bounds(model)
 		original_visibility[index]=original.visible
 		original.hide()
@@ -643,10 +727,13 @@ func sync_preview(index: int) -> bool:
 func select_profile(index: int) -> void:
 	if waiting: return
 	profile="stylized" if index==1 else "original"
-	message.text="Default forest for zones without a category mix. Changes on Apply."
+	refresh_loupe()
+	schedule_landscape()
 
 func set_waiting(value: bool) -> void:
 	waiting=value
+	if value: clear_landscape()
+	elif not size_only: schedule_landscape()
 	apply_button.disabled=value
 	close_button.disabled=value
 	overview_button.disabled=value
@@ -657,8 +744,11 @@ func set_waiting(value: bool) -> void:
 	vegetation_panel.set_waiting(value)
 	profile_picker.disabled=value
 	pack_picker.disabled=value
+	add_pack.disabled=value
+	edit_pack_button.disabled=value
 	import_pack_button.disabled=value
 	create_pack_button.disabled=value
+	browse_button.disabled=value
 	anchor_picker.disabled=value
 	search.editable=not value
 	rotation_input.editable=not value
@@ -671,6 +761,7 @@ func set_waiting(value: bool) -> void:
 		message.text="Applying world changes…"
 
 func finish() -> void:
+	clear_landscape()
 	set_process(false)
 	for index in previews.keys(): clear_preview(index)
 	# Restore the player camera on cancel and on successful application.
@@ -680,13 +771,13 @@ func finish() -> void:
 		if eyes!=null and eyes.is_inside_tree(): eyes.make_current()
 
 func _input(event: InputEvent) -> void:
-	if is_instance_valid(pack_studio): return
+	if is_instance_valid(pack_studio) or is_instance_valid(browser): return
 	if event is InputEventMouseButton and not event.pressed:
 		if event.button_index==MOUSE_BUTTON_LEFT: orbiting=false
 		if event.button_index in [MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]: panning=false
 
 func _unhandled_input(event: InputEvent) -> void:
-	if is_instance_valid(pack_studio): return
+	if is_instance_valid(pack_studio) or is_instance_valid(browser): return
 	if waiting or picking_pack: return
 	if event is InputEventMouseButton:
 		if event.button_index==MOUSE_BUTTON_LEFT: orbiting=event.pressed
@@ -705,6 +796,64 @@ func _unhandled_input(event: InputEvent) -> void:
 			target+=(-right*event.relative.x+forward*event.relative.y)*distance*.0018
 			update_camera()
 
+# The anchor slot and resolved visual may have different IDs. Storing
+# the slot allows the next pack switch to resolve it again.
+func catalog_info(r:Dictionary)->Dictionary:
+	var resolved:String=library.packs.anchor(r.id,pack_id)
+	var target_row:Dictionary=library.catalog.entry(resolved) if resolved!=r.id else r
+	var caption:=str(r.name)
+	if resolved!=r.id: caption+=" → "+str(target_row.get("name",resolved))
+	var origin_id:=str(target_row.get("pack","default"))
+	var custom:=resolved.begins_with("pack.")
+	var origin:String=library.packs.packs[origin_id].name if custom else AssetBrowser.SOURCES.get(origin_id,origin_id)
+	var terms:=[caption,str(r.category),str(r.id),str(target_row.category),resolved,origin]
+	return {"id":r.id,"resolved":resolved,"caption":caption,"category":target_row.category,
+		"source":("pack." if custom else "builtin.")+origin_id,"origin":origin,"keywords":" ".join(terms).to_lower()}
+
+func open_browser()->void:
+	if waiting or picking_pack or size_only or is_instance_valid(pack_studio) or is_instance_valid(browser): return
+	orbiting=false
+	panning=false
+	for control in [toolbar,dock,footer,marker_layer]: control.hide()
+	set_process(false)
+	var entries:Array[Dictionary]=[]
+	for row in rows: entries.append(catalog_info(row))
+	var targets:Dictionary={}
+	for i in anchors: targets[i]="Anchor %02d · %s"%[i+1,name_for(selected_id(i))]
+	browser=AssetBrowser.new()
+	browser.closed.connect(close_browser)
+	browser.chosen.connect(use_from_browser)
+	browser.edit_requested.connect(func(id:String):
+		if not id.begins_with("pack."): return
+		open_pack_studio(id.get_slice(".",1),id.get_slice(".",2)))
+	add_child(browser)
+	browser.configure(entries,preview_model,library.packs.packs[pack_id].name,targets,selected_anchor,selected_id(selected_anchor))
+	pack_heading.reparent(browser.pack_actions,false)
+	pack_heading.show()
+	browser.search.grab_focus()
+
+func close_browser()->void:
+	if not is_instance_valid(browser) or picking_pack or is_instance_valid(pack_studio): return
+	pack_heading.hide()
+	pack_heading.reparent(self,false)
+	remove_child(browser)
+	browser.queue_free()
+	browser=null
+	for control in [toolbar,dock,footer,marker_layer]: control.show()
+	set_process(true)
+	browse_button.grab_focus()
+
+func use_from_browser(index:int,id:String)->void:
+	if not anchors.has(index) or waiting or picking_pack: return
+	close_browser()
+	if vegetation_mode: show_vegetation(false)
+	select_anchor(index)
+	stage_model(id)
+	if selected_id(index)!=id: return
+	if not filtered.any(func(row): return row.id==id): search.text=""
+	refresh_catalog()
+	message.text="Preview on Anchor %02d · Apply to keep changes."%[index+1]
+
 func rebuild_catalog() -> void:
 	rows=[{"id":"crate","name":"Default crate","category":"Default"}]
 	rows.append_array(library.catalog.entries())
@@ -713,7 +862,7 @@ func rebuild_catalog() -> void:
 func refresh_packs() -> void:
 	pack_picker.clear()
 	for id in library.packs.packs:
-		pack_picker.add_item(library.packs.packs[id].name)
+		pack_picker.add_item(library.packs.packs[id].name+(" (Default)" if id=="default" else ""))
 		var i:=pack_picker.item_count-1
 		pack_picker.set_item_metadata(i,id)
 		if id==pack_id: pack_picker.select(i)
@@ -721,9 +870,22 @@ func refresh_packs() -> void:
 	update_pack_hint()
 
 func update_pack_hint()->void:
-	var name_text:String=library.packs.packs[pack_id].name
+	var current:Dictionary=library.packs.packs[pack_id]
+	edit_pack_button.visible=pack_id!="default"
+	edit_pack_button.text="Edit pack…" if current.has("source") else "Copy…"
+	edit_pack_button.tooltip_text="Edit, export or remove this pack." if current.has("source") else "Create an editable copy of this bundled theme."
+	pack_summary.visible=pack_row.visible and current.has("source")
+	if pack_summary.visible:
+		var report:Dictionary=library.packs.coverage(current)
+		pack_summary.text="Pack models   ·   Vegetation %d/10   ·   Props %d/12"%[report.vegetation,report.props]
+		var style:String=current.get("style","")
+		var details:="All core static slots use this pack." if report.other.is_empty() else "Other sources\n"+"\n".join(report.other)
+		pack_summary.tooltip_text=(style+"\n" if not style.is_empty() else "")+details+"\nDirect placements stay pinned. World design: "+library.packs.design(pack_id).replace("-"," ").capitalize()
+		pack_summary.add_theme_color_override("font_color",StudioTheme.ACCENT if report.other.is_empty() else Color("#ffcd84"))
+	var name_text:String=current.name
 	pack_picker.tooltip_text=name_text+(" · In use" if pack_id==initial_pack else " · Apply to use in this world")
-	pack_picker.add_theme_color_override("font_color",StudioTheme.TEXT if pack_id==initial_pack else StudioTheme.ACCENT)
+	if library!=initial_library: pack_picker.tooltip_text=name_text+" · Apply to save pack changes"
+	pack_picker.add_theme_color_override("font_color",StudioTheme.TEXT if pack_id==initial_pack and library==initial_library else StudioTheme.ACCENT)
 
 func pack_item(id:String)->int:
 	for i in pack_picker.item_count:
@@ -731,7 +893,7 @@ func pack_item(id:String)->int:
 	return -1
 
 func select_pack(index: int) -> void:
-	if waiting or picking_pack or is_instance_valid(pack_studio) or size_only or index<0 or index>=pack_picker.item_count: return
+	if waiting or picking_pack or is_instance_valid(pack_studio) or is_instance_valid(browser) or size_only or index<0 or index>=pack_picker.item_count: return
 	var id:=str(pack_picker.get_item_metadata(index))
 	if not library.packs.has_pack(id): return
 	var previous:=pack_id
@@ -751,21 +913,32 @@ func select_pack(index: int) -> void:
 		anchor_picker.set_item_text(anchor_picker.get_item_index(anchor),label)
 	refresh_controls()
 	refresh_catalog()
-	message.text="Current pack restored." if id==initial_pack else "Pack preview · Apply to update the world and vegetation."
+	loupe.ids=[]
+	refresh_loupe()
+	schedule_landscape()
 
 func set_pack_picker_active(value:bool)->void:
 	picking_pack=value
 	# Keep the preview and draft intact until the local file read finishes.
 	set_waiting(value)
-	if value: message.text="Choose a .hannespack file…"
+	if is_instance_valid(browser):
+		browser.process_mode=Node.PROCESS_MODE_DISABLED if value else Node.PROCESS_MODE_INHERIT
+	if value: pack_notice("Choose a .hannespack file…")
 
 func finish_pack_picker()->void:
 	set_pack_picker_active(false)
 	if is_instance_valid(pack_dialog):
 		pack_dialog.queue_free()
 		pack_dialog=null
-	message.text="Pack import cancelled."
-	import_pack_button.grab_focus()
+	pack_notice("Pack import cancelled.")
+	if import_pack_button.is_visible_in_tree(): import_pack_button.grab_focus()
+	else: add_pack.grab_focus()
+
+func pack_notice(text:String)->void:
+	message.text=text
+	if is_instance_valid(browser):
+		browser.hint.text=text
+		browser.hint.tooltip_text=text
 
 func pick_pack() -> void:
 	if waiting or picking_pack or size_only or is_instance_valid(pack_studio): return
@@ -783,8 +956,8 @@ func pick_pack() -> void:
 		pack_dialog.file_selected.connect(func(path: String):
 			finish_pack_picker()
 			var f:=FileAccess.open(path,FileAccess.READ)
-			if path.get_extension().to_lower()=="glb": message.text="Use Create pack… to add .glb models."
-			elif f==null or f.get_length()>library.packs.MAX_BYTES: message.text="Cannot read pack (maximum 12 MiB)."
+			if path.get_extension().to_lower()=="glb": pack_notice("Use Create pack… to add .glb models.")
+			elif f==null or f.get_length()>library.packs.MAX_BYTES: pack_notice("Cannot read pack (maximum 12 MiB).")
 			else: install_pack(f.get_buffer(f.get_length()))
 		)
 		pack_dialog.canceled.connect(finish_pack_picker)
@@ -795,29 +968,52 @@ func receive_pack(args: Array) -> void:
 	finish_pack_picker()
 	if waiting: return
 	if args.size()!=2 or args[0]!=true:
-		if args.size()==2: message.text=str(args[1])
+		if args.size()==2: pack_notice(str(args[1]))
 		return
 	install_pack(JavaScriptBridge.js_buffer_to_packed_byte_array(args[1]))
 
 func install_pack(bytes: PackedByteArray) -> void:
 	if bytes.size()>=4 and bytes.slice(0,4)=="glTF".to_ascii_buffer():
-		message.text="Use Create pack… to add .glb models."
+		pack_notice("Use Create pack… to add .glb models.")
 		return
+	if bytes.size()<=library.packs.MAX_BYTES:
+		var data:Variant=JSON.parse_string(bytes.get_string_from_utf8())
+		if data is Dictionary and data.get("id") is String:
+			var existing:Dictionary=library.packs.packs.get(data.id,{})
+			if existing.has("source") and bytes!=existing.source:
+				open_pack_studio(data.id,"",bytes)
+				return
 	var id: String=library.packs.import_bytes(bytes)
 	if id.is_empty():
-		message.text=library.packs.error
+		pack_notice(library.packs.error)
 		return
 	stage_installed_pack(id)
 
 func stage_installed_pack(id:String)->void:
+	if is_instance_valid(browser): close_browser()
 	rebuild_catalog()
 	refresh_packs()
 	select_pack(pack_item(id))
 	if pack_id==id:
-		message.text="Installed locally · Apply to use this pack in the world."
+		message.text="Installed locally · Apply to use this pack in the world." if not library.packs.deferred else "Apply to install this pack with your other changes."
 
-func open_pack_studio() -> void:
+func open_pack_studio(id:="",model_id:="",incoming:=PackedByteArray()) -> void:
 	if waiting or picking_pack or size_only or is_instance_valid(pack_studio): return
+	return_gallery=is_instance_valid(browser)
+	if return_gallery:
+		gallery_focus=get_viewport().gui_get_focus_owner()
+		browser.hide()
+	pack_studio=PackStudio.new()
+	pack_studio.configure(library.packs)
+	if id!="" and not pack_studio.load_pack(id,model_id,choices,id==pack_id,incoming):
+		pack_notice(pack_studio.draft.error)
+		pack_studio.free()
+		pack_studio=null
+		if return_gallery:
+			return_gallery=false
+			browser.show()
+		return
+	pack_studio.revision_requested.connect(stage_revision)
 	orbiting=false
 	panning=false
 	toolbar.hide()
@@ -825,8 +1021,6 @@ func open_pack_studio() -> void:
 	footer.hide()
 	marker_layer.hide()
 	set_process(false)
-	pack_studio=PackStudio.new()
-	pack_studio.configure(library.packs)
 	pack_studio.closed.connect(close_pack_studio)
 	pack_studio.installed.connect(func(id: String):
 		close_pack_studio()
@@ -838,9 +1032,113 @@ func close_pack_studio() -> void:
 	remove_child(pack_studio)
 	pack_studio.queue_free()
 	pack_studio=null
+	if return_gallery:
+		return_gallery=false
+		browser.show()
+		if is_instance_valid(gallery_focus) and gallery_focus.is_visible_in_tree(): gallery_focus.grab_focus()
+		else: browser.search.grab_focus()
+		gallery_focus=null
+		return
 	toolbar.show()
 	dock.show()
 	footer.show()
 	marker_layer.show()
 	set_process(true)
-	create_pack_button.grab_focus()
+	browse_button.grab_focus()
+
+func stage_revision(id:String,bytes:PackedByteArray)->void:
+	var changes:=preload("res://scripts/pack_changes.gd").new()
+	var next:=changes.revised(library,id,bytes)
+	if next==null:
+		pack_studio.status.text=changes.error
+		return
+	var previous:=library
+	var old_pack:=pack_id
+	var old_choices:=choices.duplicate()
+	library=next
+	if bytes.is_empty() and id==pack_id: pack_id="default"
+	for key in choices.keys():
+		if str(choices[key]).begins_with("pack."+id+".") and library.catalog.entry(choices[key]).is_empty():
+			choices.erase(key)
+	for i in anchors: clear_preview(i)
+	for i in anchors:
+		if not sync_preview(i):
+			library=previous
+			pack_id=old_pack
+			choices=old_choices
+			for anchor in anchors:
+				clear_preview(anchor)
+				sync_preview(anchor)
+			pack_studio.status.text="Cannot preview this change. Previous pack kept."
+			return
+	close_pack_studio()
+	if is_instance_valid(browser): close_browser()
+	rebuild_catalog()
+	refresh_packs()
+	select_pack(pack_item(pack_id))
+	message.text="Removal staged · Apply to confirm or Cancel to restore." if bytes.is_empty() else "Pack updated in preview · Apply to save changes."
+
+func inspect_category(category:String)->void:
+	if waiting or not vegetation_mode or not is_instance_valid(loupe): return
+	category_hint=category
+	loupe.display(category,library.vegetation_ids(category,pack_id),true)
+
+func refresh_loupe()->void:
+	if not is_instance_valid(loupe): return
+	if vegetation_mode:
+		var recipe:Dictionary=vegetation_mix.get(str(vegetation_panel.selected),{})
+		if not recipe.is_empty():
+			if category_hint.is_empty() or recipe.densities.get(category_hint,0)==0:
+				category_hint=""
+				for category in VegetationPanel.Config.CATEGORIES:
+					if recipe.densities[category]>0:
+						category_hint=category
+						break
+			if not category_hint.is_empty():
+				loupe.display(category_hint,library.vegetation_ids(category_hint,pack_id))
+				return
+		elif profile=="stylized" or not library.packs.pool("Conifers",pack_id).is_empty():
+			var conifers:Array=library.packs.pool("Conifers",pack_id)
+			loupe.display("Forest",[conifers[0] if not conifers.is_empty() else "nature.pine_tree_5"])
+			return
+	elif selected_anchor>=0:
+		loupe.display("Anchor %02d"%(selected_anchor+1),[library.packs.anchor(selected_id(selected_anchor),pack_id)])
+		return
+	var samples:=[library.packs.anchor("crate",pack_id)]
+	for slot in ["relay","weapon","medkit","campfire","threat"]:
+		var id:String=library.packs.role(slot,pack_id)
+		if not id in samples: samples.append(id)
+	loupe.display("Pack preview",samples)
+
+func clear_landscape()->void:
+	if is_instance_valid(landscape_timer): landscape_timer.stop()
+	if landscape!=null:
+		landscape.discard()
+		landscape=null
+
+func schedule_landscape()->void:
+	if size_only or waiting or not is_instance_valid(landscape_timer): return
+	clear_landscape()
+	if pack_id==initial_pack and library==initial_library and profile==initial_profile and vegetation_mix==initial_mix:
+		message.text="Hover to inspect models · Apply to keep changes."
+		return
+	if terrain==null or (not forest_available and source_data.get("buildings",[]).is_empty() and source_data.get("bridges",[]).is_empty()):
+		message.text="Pack preview · Apply to keep changes."
+		return
+	message.text="Updating landscape preview…"
+	landscape_timer.start(.28)
+
+func build_landscape()->void:
+	if waiting or not is_instance_valid(world) or not world.is_inside_tree(): return
+	var prepared:Dictionary=library.prepare_world(source_data,choices,profile,transforms,vegetation_mix,{"mode":"instanced"},pack_id,terrain.scale_factor,terrain.height_factor)
+	if prepared.is_empty():
+		message.text="Landscape preview unavailable · "+library.error
+		return
+	landscape=Landscape.new()
+	landscape.progress.connect(func(family:String,percent:int):
+		message.text="Preview · %s %d%% · You can keep editing."%[family,percent])
+	landscape.complete.connect(func(): message.text="Live preview · Apply to keep changes.",CONNECT_ONE_SHOT)
+	landscape.start_preview(editor_scene,terrain,prepared)
+
+func _exit_tree()->void:
+	clear_landscape()

@@ -13,11 +13,12 @@ parser.add_argument("output", type=Path)
 args = parser.parse_args()
 source = args.manifest.resolve(strict=True)
 pack = json.loads(source.read_text(encoding="utf-8"))
-if not isinstance(pack, dict) or pack.get("format") != "hannes-asset-pack" or pack.get("version") != 1:
-    parser.error("Expected a HANNES asset pack v1 manifest.")
+if not isinstance(pack, dict) or pack.get("format") != "hannes-asset-pack" or pack.get("version") not in (1, 2, 3):
+    parser.error("Expected a HANNES asset pack v1, v2 or v3 manifest.")
+limit = {1:16, 2:24, 3:128}[pack["version"]]
 models = pack.get("models", [])
-if not isinstance(models, list) or len(models) > 16:
-    parser.error("Expected at most 16 models.")
+if not isinstance(models, list) or len(models) > limit:
+    parser.error(f"Expected at most {limit} models.")
 if args.output.suffix != ".hannespack":
     parser.error("Output must end in .hannespack.")
 for model in models:

@@ -89,7 +89,7 @@ test('Game manifest and source bridge match the independently built runtime',asy
   const read=name=>readFile(new URL('../'+name,import.meta.url),'utf8');
   const manifest=JSON.parse(await read('web-runtime/runtime.json'));
   const version=(await read('project.godot')).match(/^config\/version="([^"]+)"$/m)[1];
-  assert.deepEqual(manifest,{id:'hannes-game',version,protocol:'hannes-web-play-v2',worldFormat:2,entry:'index.html',features:['asset-placement-v1','asset-anchors-v1','game-asset-library-v1','world-edit-v1','vegetation-mix-v1','custom-glb-assets-v1','custom-building-models-v1','custom-bridge-models-v1','terrain-grass-chunks-v1','terrain-vegetation-chunks-v1','survival-horror-v1','asset-packs-v1','asset-pack-studio-v1','action-fps-v1','survival-v1','exploration-v1','game-mode-studio-v1','studio-navigation-v1','environment-studio-v1','mode-atmospheres-v1','audio-studio-v1','spatial-water-audio-v1','footsteps-v1','event-audio-v1','sound-library-v1','vegetation-grounding-v1','auto-performance-v1','world-size-v1','world-height-v1','area-vegetation-v1','dynamic-chase-navigation-v1','saved-world-v1','terrain-chunk-textures-v1','graphics-settings-v1','portable-project-validation-v1','editor-session-v1']});
+  assert.deepEqual(manifest,{id:'hannes-game',version,protocol:'hannes-web-play-v2',worldFormat:2,entry:'index.html',features:['asset-placement-v1','asset-anchors-v1','game-asset-library-v1','world-edit-v1','vegetation-mix-v1','custom-glb-assets-v1','custom-building-models-v1','custom-bridge-models-v1','terrain-grass-chunks-v1','terrain-vegetation-chunks-v1','survival-horror-v1','asset-packs-v1','asset-pack-studio-v1','action-fps-v1','survival-v1','exploration-v1','signal-ridge-v1','signal-ridge-shuttle-v1','game-mode-studio-v1','studio-navigation-v1','environment-studio-v1','mode-atmospheres-v1','audio-studio-v1','spatial-water-audio-v1','footsteps-v1','event-audio-v1','sound-library-v1','vegetation-grounding-v1','auto-performance-v1','world-size-v1','world-height-v1','area-vegetation-v1','dynamic-chase-navigation-v1','saved-world-v1','terrain-chunk-textures-v1','graphics-settings-v1','portable-project-validation-v1','editor-session-v1']});
   assert.ok((await read('project.godot')).includes('config/version="'+manifest.version+'"'));
   assert.equal(await read('web-runtime/studio-bridge.js'),await read('web/studio-bridge.js'));
 });
@@ -168,7 +168,18 @@ test('Pack Studio multi-GLB chooser reads local files sequentially and enforces 
   assert.deepEqual(responses.map(r=>r.type),['error','done']);
   responses.length=0;
   window.hannesPickPackModels(cb);
-  input.files=Array.from({length:17},()=>({name:'a.glb',size:1,arrayBuffer:()=>assert.fail('excessive file count read')}));
+  input.files=Array.from({length:128},()=>({name:'a.glb',size:1,arrayBuffer:async()=>new Uint8Array([5]).buffer}));
+  await input.listeners.change();
+  assert.deepEqual(responses.map(r=>r.type),[...Array(128).fill('file'),'done']);
+  responses.length=0;
+  window.hannesPickPackModels(cb);
+  input.files=Array.from({length:129},()=>({name:'a.glb',size:1,arrayBuffer:()=>assert.fail('excessive file count read')}));
+  await input.listeners.change();
+  assert.deepEqual(responses.map(r=>r.type),['error','done']);
+  responses.length=0;
+  window.hannesPickPackModels(cb,true);
+  assert.equal(input.multiple,false);
+  input.files=[{name:'a.glb'},{name:'b.glb'}];
   await input.listeners.change();
   assert.deepEqual(responses.map(r=>r.type),['error','done']);
   responses.length=0;

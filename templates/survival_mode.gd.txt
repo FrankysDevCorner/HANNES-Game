@@ -1,6 +1,8 @@
 extends Node3D
 ## Portable fictional survival expedition. All runtime objects are recreated
 ## from embedded assets and an immutable deterministic mission on startup.
+var world_events:RefCounted
+var sequence:RefCounted
 @export var mission: Dictionary={}
 @export var food_mesh: ArrayMesh
 @export var water_mesh: ArrayMesh
@@ -71,7 +73,13 @@ func _ready() -> void:
 	for index in mission.wood: create_pickup(int(index),"wood",wood_mesh,Color("#edc88f"))
 	for index in mission.food: create_pickup(int(index),"food",food_mesh,Color("#a8e7ae"))
 	for index in mission.water: create_pickup(int(index),"water",water_mesh,Color("#86d7ed"))
+	if mission.has("objectives"):
+		sequence=load("res://scripts/mission_sequence.gd").new()
+		sequence.setup(self,mission)
 	create_hud()
+	if mission.get("rules",{}).has("events"):
+		world_events=load("res://scripts/world_events.gd").new()
+		world_events.setup(self,"survival")
 	ready_ok=true
 	restart()
 
@@ -237,6 +245,8 @@ func set_fire(value: bool) -> void:
 
 func restart() -> void:
 	if not ready_ok: return
+	if world_events!=null: world_events.restart()
+	if sequence!=null: sequence.restart()
 	health=MAX_HEALTH
 	food=START_FOOD
 	water=START_WATER
@@ -261,6 +271,7 @@ func restart() -> void:
 	update_hud()
 
 func stop() -> void:
+	if world_events!=null: world_events.restore()
 	if not ready_ok: return
 	ready_ok=false
 	pending.clear()
@@ -269,6 +280,9 @@ func stop() -> void:
 	player.reset_player()
 
 func _input(event: InputEvent) -> void:
+	if ready_ok and world_events!=null and outcome=="playing" and world_events.try_device(event):
+		get_viewport().set_input_as_handled()
+		return
 	if not ready_ok or not event is InputEventKey or not event.pressed or event.echo: return
 	if event.keycode==KEY_R:
 		restart()
@@ -333,8 +347,9 @@ func interact() -> bool:
 			return false
 		wood_stock-=wood_required
 		set_fire(true)
+		if world_events!=null: world_events.milestone(positions[mission.camp])
 		notify("Signal fire lit")
-		if elapsed>=duration: finish("victory")
+		if sequence==null and elapsed>=duration: finish("victory")
 		else: player.play_game_event("objective")
 		return true
 	if pickup.is_empty():
@@ -363,9 +378,11 @@ func advance(delta: float,is_active: bool) -> void:
 	var was_active:=active
 	active=is_active
 	if not active:
+		if world_events!=null: world_events.pause_devices()
 		pending.clear()
 		if was_active: update_hud()
 		return
+	if world_events!=null: world_events.tick(delta)
 	for command in pending:
 		if outcome!="playing": break
 		match command:
@@ -385,7 +402,22 @@ func advance(delta: float,is_active: bool) -> void:
 	if health<=0.0:
 		finish("defeat")
 		return
-	if fire_lit and elapsed>=duration:
+	if sequence!=null:
+		var met:bool=sequence.tick(player_foot(),delta)
+		match sequence.kind:
+			"fire": met=fire_lit
+			"rescue": met=elapsed>=duration
+			"collect":
+				for item in pickups:
+					if item.index==sequence.current.index: met=not item.node.visible
+		if met:
+			sequence.advance()
+			if sequence.done():
+				finish("victory")
+				return
+			player.play_game_event("objective")
+			update_hud()
+	elif fire_lit and elapsed>=duration:
 		finish("victory")
 		return
 	feedback_time=maxf(0.0,feedback_time-delta)
@@ -401,7 +433,7 @@ func finish(result: String) -> void:
 	player.enabled=false
 	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
 	player.play_game_event("objective" if result=="victory" else "failure")
-	result_label.text="RESCUE SIGNAL RECEIVED\nR — new expedition" if result=="victory" else "EXPEDITION FAILED\nR — retry"
+	result_label.text=("MISSION COMPLETE\nR — new expedition" if sequence!=null else "RESCUE SIGNAL RECEIVED\nR — new expedition") if result=="victory" else "EXPEDITION FAILED\nR — retry"
 	update_hud()
 
 func compass(target: Vector3) -> String:
@@ -425,6 +457,15 @@ func update_hud() -> void:
 			target=nearest.node.global_position
 			target_name=kind.capitalize()
 	direction_label.text="%s  %s"%[target_name,compass(target)]
+	if sequence!=null:
+		timer_label.visible=mission.rules.sequence.has("rescue")
+		objective_label.text=sequence.heading()
+		if sequence.kind=="fire" and wood_stock<wood_required:
+			var log_pickup:=closest_pickup("wood")
+			if not log_pickup.is_empty(): direction_label.text="Collect wood  ·  %d / %d  ·  %s"%[wood_stock,wood_required,compass(log_pickup.node.global_position)]
+		else:
+			direction_label.text=sequence.hint(player)
+			if sequence.kind=="rescue": direction_label.text="Keep your health above zero"
 	if not active and outcome=="playing": direction_label.text+="  ·  Click to resume"
 	var seconds:=maxi(0,ceili(duration-elapsed))
 	timer_label.text="RESCUE IN  %02d:%02d"%[seconds/60,seconds%60] if seconds>0 else ("RESCUE READY" if not fire_lit else "RESCUE")

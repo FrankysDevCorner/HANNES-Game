@@ -22,8 +22,37 @@ var water_level: float
 var wet_rects: Array
 var wet_segments: Array
 var terrain_rids: Dictionary={}
+var decks:Array[Dictionary]=[]
+
+# Only generated decks with their continuous, solid box count as support.
+# Reconstruct the walking surface from the real scene, including its slope.
+static func bridge_decks(root:Node3D)->Array[Dictionary]:
+	var out:Array[Dictionary]=[]
+	var bridges:=root.get_node_or_null("Bridges")
+	if bridges==null: return out
+	for bridge in bridges.get_children():
+		if bridge.get_meta("bridge_type","") not in ["timber","concrete","steel"]: continue
+		var collider:=bridge.get_node_or_null("Deck/Body/Collision") as CollisionShape3D
+		if collider==null or collider.disabled or not collider.shape is BoxShape3D: continue
+		var t:=collider.global_transform
+		var half:Vector3=collider.shape.size*.5
+		var axis:=Vector2(t.basis.z.x,t.basis.z.z)
+		var top:=t.origin+t.basis.y*half.y
+		var span:=axis.length()*half.z
+		if span<=0 or half.x<=.6: continue
+		out.append({"center":Vector2(top.x,top.z),"axis":axis.normalized(),"span":span,"width":half.x-.6,"height":top.y,"slope":t.basis.z.y/axis.length()})
+	return out
+
+static func deck_height(surfaces:Array[Dictionary],p:Vector2)->float:
+	for deck in surfaces:
+		var rel:Vector2=p-deck.center
+		var along:=rel.dot(deck.axis)
+		if absf(along)<=deck.span and absf(rel.cross(deck.axis))<=deck.width:
+			return deck.height+along*deck.slope
+	return -INF
 var cells: Dictionary={}
 var coords: Array[Vector2i]=[]
+var endpoints:Array[int]=[]
 var points: Dictionary={}
 # Every directed frontier edge is unique; pop removes it permanently.
 var frontier: Dictionary={}
@@ -52,6 +81,7 @@ func configure(target_world:Node3D,actor:CharacterBody3D,initial_graph:AStar3D,m
 	water_level=float(config.water_level)
 	wet_rects=config.wet_rects
 	wet_segments=config.wet_segments
+	if config.get("use_decks",false): decks=bridge_decks(world)
 	if step<=0 or size.x<=0 or size.y<=0: return
 	var terrain:=world.get_node_or_null("Terrain")
 	if terrain==null:return
@@ -67,12 +97,17 @@ func configure(target_world:Node3D,actor:CharacterBody3D,initial_graph:AStar3D,m
 	if terrain_rids.is_empty() or not is_finite(low) or not is_finite(high):return
 	probe.radius=.38
 	var list:PackedVector3Array=mission.positions
+	var grid_count:int=config.get("grid_count",list.size())
 	for i in list.size():
 		var c:=cell_at(list[i])
-		cells[c]=i
 		coords.append(c)
+		# Off-grid anchor endpoints are paths, not new frontier cells.
+		if i>=grid_count:
+			endpoints.append(i)
+			continue
+		cells[c]=i
 		points[c]=list[i]
-	for i in coords.size(): add_frontier(i)
+	for i in grid_count: add_frontier(i)
 	initialized=true
 
 func cell_at(p:Vector3)->Vector2i:
@@ -97,10 +132,13 @@ func ground(p:Vector2)->Vector3:
 	var space:=world.get_world_3d().direct_space_state
 	var query:=PhysicsRayQueryParameters3D.create(Vector3(p.x,high+2,p.y),Vector3(p.x,low-2,p.y),8)
 	query.hit_back_faces=false
-	var hit:=space.intersect_ray(query)
-	if hit.is_empty() or not terrain_rids.has(hit.rid):return Vector3.INF
-	var y:float=hit.position.y
-	if not dry(p,y):return Vector3.INF
+	var y:=deck_height(decks,p)
+	if not is_finite(y):
+		var hit:=space.intersect_ray(query)
+		if hit.is_empty() or not terrain_rids.has(hit.rid):return Vector3.INF
+		y=hit.position.y
+		if not dry(p,y):return Vector3.INF
+	elif y<water_level+.12: return Vector3.INF
 	var shape:=PhysicsShapeQueryParameters3D.new()
 	shape.shape=probe
 	shape.collision_mask=1
@@ -184,6 +222,11 @@ func closest(p:Vector3)->int:
 			var id:int=cells[k]
 			var score:=graph.get_point_position(id).distance_squared_to(p)
 			if score<distance:distance=score;best=id
+	for id in endpoints:
+		var score:=graph.get_point_position(id).distance_squared_to(p)
+		if score<minf(distance,step*step*2.0):
+			best=id
+			distance=score
 	return best if best>=0 else graph.get_closest_point(p)
 
 # For water/obstacles use the nearest reachable land already discovered.

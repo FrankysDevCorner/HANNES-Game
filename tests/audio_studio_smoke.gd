@@ -129,10 +129,11 @@ func run() -> void:
 	var old_env:Environment=world.get_node("Environment").environment
 	var rules:Dictionary=app.mode_rules.duplicate(true)
 	check(app.audio_config==Profiles.starter() and mix_matches(world,Profiles.starter().world) and not world.has_node("Ambience"),"new world has only footsteps")
-	check(app.audio_button.visible and app.navigation.visible,"direct Audio Studio navigation")
+	app.tools_button.pressed.emit()
+	check(app.audio_button.is_visible_in_tree() and app.navigation.visible,"Audio in Edit World")
 	await press(app,KEY_F5)
 	var panel:Control=app.audio_panel
-	check(panel!=null and panel.fields.size()==10 and panel.targets.item_count==5 and not app.navigation.visible and not world.get_node("Player").enabled,"F5 opens editor, gameplay paused")
+	check(panel!=null and panel.fields.size()==10 and panel.targets.item_count==6 and not app.navigation.visible and not world.get_node("Player").enabled,"F5 opens editor, gameplay paused")
 	var rect:Rect2=panel.get_global_rect()
 	check(root.get_visible_rect().encloses(rect),"editor fits logical viewport")
 	for id in panel.fields:

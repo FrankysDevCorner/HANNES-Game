@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix="hannes-portable-") as dirname:
             names={i.filename for i in z.infolist() if not i.is_dir()}
             assert {"project.godot","world.scn","README.md","LICENSE","scripts/walker.gd","scripts/walker.gd.uid"}<=names
             scripts={n for n in names if n.endswith(".gd")}
-            allowed={"project.godot","world.scn","README.md","LICENSE","THIRD-PARTY-NOTICES.txt","ASSET-PACK-NOTICES.txt"}|scripts|{n+".uid" for n in scripts}
+            allowed={"project.godot","world.scn","README.md","LICENSE","HANNES-MODELS.txt","ASSET-PACK-NOTICES.txt"}|scripts|{n+".uid" for n in scripts}
             assert names<=allowed and {n+".uid" for n in scripts}<=names
             for n in scripts:
                 assert n.startswith("scripts/") and len(pathlib.PurePosixPath(n).parts)==2 and ".." not in pathlib.PurePosixPath(n).parts

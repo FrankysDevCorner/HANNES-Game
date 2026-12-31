@@ -15,7 +15,7 @@ func run() -> void:
 			if field.default is bool: minimum[id][field.id]=false
 			else: minimum[id][field.id]=field.min
 	if not await app.apply_mode_rules(minimum): quit(1);return
-	for i in 4:
+	for i in Rules.MODE_IDS.size():
 		if not await app.select_game_mode(i+1):
 			push_error("Minimum values failed: "+app.status.text);failures+=1;continue
 		var mode: Node=app.get(Rules.MODE_IDS[i])
@@ -31,7 +31,7 @@ func run() -> void:
 			if field.default is bool: maximum[id][field.id]=true
 			else: maximum[id][field.id]=field.max
 	if not await app.apply_mode_rules(maximum): quit(1);return
-	for i in 4:
+	for i in Rules.MODE_IDS.size():
 		if not await app.select_game_mode(i+1):
 			push_error("Maximum values failed: "+app.status.text);failures+=1;continue
 		var mode: Node=app.get(Rules.MODE_IDS[i])

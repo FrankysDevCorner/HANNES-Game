@@ -9,6 +9,13 @@ var store:RefCounted
 var initial:Dictionary={}
 var restore_profile:Dictionary={}
 var mode_title:=""
+const Rules=preload("res://scripts/game_rules.gd")
+var scope:Label
+var mode_id:=""
+var original_source:=""
+var world_summary:=""
+var restore_link:=false
+var had_override:=false
 var draft:Dictionary={}
 var fields:Dictionary={}
 var presets:OptionButton
@@ -37,8 +44,12 @@ var syncing:=false
 var confirm_delete:ConfirmationDialog
 var deletion_name:=""
 
-func configure(saved:Dictionary,profile_store:RefCounted,placed_world:Node3D,world_bounds:AABB,context_title:String="",reset_profile:Dictionary={}) -> void:
+func configure(saved:Dictionary,profile_store:RefCounted,placed_world:Node3D,world_bounds:AABB,context_title:String="",reset_profile:Dictionary={},mode_rules:Dictionary={},id:String="") -> void:
 	mode_title=context_title
+	mode_id=id
+	if not mode_id.is_empty():
+		original_source=Rules.atmosphere_source(mode_rules,mode_id)
+		had_override=Rules.mode_atmosphere(mode_rules,mode_id)!=null
 	restore_profile=Profiles.defaults() if reset_profile.is_empty() else Profiles.validated(reset_profile)
 	store=profile_store
 	initial=Profiles.validated(saved)
@@ -61,10 +72,27 @@ func configure(saved:Dictionary,profile_store:RefCounted,placed_world:Node3D,wor
 	var header:=HBoxContainer.new()
 	inset(toolbar,8).add_child(header)
 	var title:=Label.new()
-	title.text="Environment" if mode_title.is_empty() else "Environment · "+mode_title
+	title.text="Environment · World" if mode_title.is_empty() else "Environment · "+mode_title
 	title.add_theme_font_size_override("font_size",19)
 	header.add_child(title)
-	ThemeUI.action_spacer(header)
+	scope=Label.new()
+	scope.add_theme_color_override("font_color",ThemeUI.ACCENT)
+	scope.size_flags_horizontal=SIZE_EXPAND_FILL
+	scope.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	scope.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	scope.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	header.add_child(scope)
+	if mode_id.is_empty():
+		var linked:=PackedStringArray()
+		for i in Rules.MODE_IDS.size():
+			if Rules.atmosphere_source(mode_rules,Rules.MODE_IDS[i])=="World lighting": linked.append(Rules.TITLES[i])
+		world_summary="Free Play"
+		if not linked.is_empty(): world_summary+=" + %d mode%s"%[linked.size(),"" if linked.size()==1 else "s"]
+		match Rules.atmosphere_source(mode_rules,"horror"):
+			"World lighting": world_summary+="   ·   Includes Survival Horror"
+			"Horror default": world_summary+="   ·   Horror uses its dark default"
+			_: world_summary+="   ·   Horror uses its own lighting"
+		scope.tooltip_text="Changes affect Free Play"+(" and "+", ".join(linked) if not linked.is_empty() else "")+"."
 	button(header,"Player View",player_view)
 	button(header,"Reset Camera",overview)
 	dock=PanelContainer.new()
@@ -76,6 +104,8 @@ func configure(saved:Dictionary,profile_store:RefCounted,placed_world:Node3D,wor
 	label(body,"Atmosphere preset")
 	presets=OptionButton.new()
 	presets.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	presets.fit_to_longest_item=false
+	presets.clip_text=true
 	presets.item_selected.connect(select_preset)
 	body.add_child(presets)
 	var name_row:=HBoxContainer.new()
@@ -133,12 +163,14 @@ func configure(saved:Dictionary,profile_store:RefCounted,placed_world:Node3D,wor
 	color(fog_grid,"Fog color","fog_color")
 	number(fog_grid,"Fog density","fog_density","")
 	number(fog_grid,"Sky fog influence","fog_sky_affect","")
-	var fog_note:=label(fog,"Compatibility-friendly distance fog. Survival Horror keeps its dark lighting and minimum fog for flashlight gameplay.")
+	var fog_note:=label(fog,"Distance fog softens the horizon. Increase density to reduce visibility.")
 	fog_note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	ThemeUI.muted(fog_note)
 	footer=ThemeUI.preview_footer(self)
 	var actions:=ThemeUI.action_row(inset(footer,8))
-	reset_button=ThemeUI.action_button(actions,"Restore defaults",func(): load_profile(restore_profile))
+	reset_button=ThemeUI.action_button(actions,"Restore defaults",restore_defaults)
+	if not mode_id.is_empty():
+		reset_button.text="Use Horror default" if mode_id=="horror" else "Use world lighting"
 	message=Label.new()
 	message.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	message.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -236,11 +268,31 @@ func sync_fields() -> void:
 	fields.fog_sky_affect.editable=draft.fog_enabled
 	syncing=false
 
+func restore_defaults()->void:
+	load_profile(restore_profile,true)
+
+func has_changes()->bool:
+	return draft!=initial or (restore_link and had_override)
+
 func refresh_message() -> void:
-	message.text=(("Unsaved atmosphere • Apply to keep it" if mode_title.is_empty() else "Use for mode returns to Game Modes. Choose Apply there to save.") if draft!=initial else ("Atmosphere applied" if mode_title.is_empty() else "Preview only • Use for mode, then Apply in Game Modes"))+"  •  Left-drag orbit  •  Right-drag pan  •  Wheel zoom"
+	if mode_id.is_empty():
+		scope.text=world_summary
+		message.text="Apply updates this world." if has_changes() else "Drag to orbit   ·   Right-drag to pan   ·   Wheel to zoom"
+	else:
+		var source:=original_source
+		if restore_link: source="Horror default" if mode_id=="horror" else "World lighting"
+		elif draft!=initial: source="Mode only"
+		match source:
+			"World lighting": scope.text="Follows world lighting"
+			"Horror default": scope.text="Horror default   ·   Dark lighting"
+			_: scope.text="Mode only   ·   Independent lighting"
+		scope.tooltip_text=scope.text
+		message.text="Use for mode returns to Game Modes. Apply there to keep changes." if has_changes() else "Preview only. Edits here affect this mode."
+	message.tooltip_text=message.text
 
 func change(id:String,value:Variant) -> void:
 	if syncing: return
+	restore_link=false
 	draft[id]=value
 	draft=Profiles.validated(draft)
 	if id in ["sky","fog_enabled"]: sync_fields()
@@ -248,7 +300,8 @@ func change(id:String,value:Variant) -> void:
 	refresh_message()
 	preview_requested.emit(draft.duplicate(true))
 
-func load_profile(profile:Dictionary) -> void:
+func load_profile(profile:Dictionary,as_default:=false) -> void:
+	restore_link=as_default and not mode_id.is_empty()
 	draft=Profiles.validated(profile)
 	sync_fields()
 	match_preset()

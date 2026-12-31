@@ -104,7 +104,7 @@ func run() -> void:
 	app.open_rules_panel()
 	await settle()
 	var panel:Control=app.rules_panel
-	check(panel.atmosphere_pickers.size()==4 and panel.atmosphere_buttons.size()==4,"every mission tab has selector and live editor")
+	check(panel.atmosphere_pickers.size()==5 and panel.atmosphere_buttons.size()==5,"every mission tab has selector and live editor")
 	check(panel.atmosphere_pickers.horror.get_item_text(0)=="Horror default (dark)" and panel.atmosphere_pickers.action.get_item_text(0)=="World atmosphere","clear differentiated defaults")
 	for i in 4:
 		panel.tabs.current_tab=i

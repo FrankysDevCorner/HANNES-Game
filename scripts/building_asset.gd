@@ -3,10 +3,11 @@ extends RefCounted
 ## A future provider can populate the same local pad frame with a user asset.
 
 static func populate(builder: RefCounted, g: Node3D, w: float, d: float, rise: float) -> void:
-	var concrete: Material = builder.material(Color("#777d76"))
-	var siding: Material = builder.material(Color("#b39d77"))
-	var roof: Material = builder.material(Color("#3a4b4d"))
-	var glass: StandardMaterial3D = builder.material(Color("#93bac9"))
+	var paint:PackedColorArray=builder.world.get_meta("design_colors")
+	var concrete: Material = builder.material(paint[4].darkened(.23))
+	var siding: Material = builder.material(paint[0])
+	var roof: Material = builder.material(paint[2])
+	var glass: StandardMaterial3D = builder.material(paint[5])
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass.albedo_color.a = .36
 	# Keep the entire building and threshold ramp inside the authored pad.
@@ -50,3 +51,4 @@ static func populate(builder: RefCounted, g: Node3D, w: float, d: float, rise: f
 	# Optional simple furnishings, with plenty of space left for traversal.
 	if w >= 5 and d >= 5:
 		builder.box(g,"Bench",Vector3(.42,.48,1.4),Vector3(-w*.5+.44,floor_y+.24,mid),concrete)
+	preload("res://scripts/world_design.gd").house(builder,g,w,length,front,opening,window_w,roof)

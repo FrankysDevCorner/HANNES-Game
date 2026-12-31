@@ -3,21 +3,63 @@ extends RefCounted
 const CustomModel = preload("res://scripts/custom_model.gd")
 const VegetationConfig = preload("res://scripts/vegetation_config.gd")
 const MAX_BYTES := 12 * 1024 * 1024
-const MAX_MODELS := 16
-const MAX_PACKS := 4
+const LEGACY_MAX_MODELS:=16
+const MAX_MODELS:=128
+const DESIGNS:=["ember-vale","frost-relay","deadwood","rust-county","sunny-shores","signal-ridge"]
+const POOL_LIMIT:=16
+const CATEGORIES:=["Props"]+VegetationConfig.CATEGORIES
+const MAX_PACKS := 8
 const MAX_PIXELS := 8 * 1024 * 1024
 const STORE := "user://asset-packs"
 const ROLES := {"relay":"survival.radio","battery":"survival.battery_big","threat":"characters.zombie_smooth","weapon":"survival.pistol_1","ammo":"survival.matchbox","medkit":"survival.first_aid_kit","food":"survival.can_closed","water":"survival.water_bottle_1","wood":"survival.wood_log","camp":"survival.bonfire","campfire":"survival.bonfire_fire","survey_marker":"survival.compass_open"}
 var catalog: RefCounted
 var error := ""
 var store := STORE
+var deferred:=false
 var packs := {
-	"default":{"name":"HANNES Standard","replacements":{},"vegetation":{},"roles":{}},
+	"default":{"name":"Ember Vale","replacements":{},"vegetation":{},"roles":{}},
 	"wasteland":{"name":"Wasteland","replacements":{"crate":"survival.trashcan"},"vegetation":{"Trees":["nature.dead_tree_1","nature.dead_tree_2","nature.dead_tree_3"],"Conifers":["nature.dead_tree_4","nature.dead_tree_5","nature.dead_tree_6"]},"roles":{"battery":"survival.battery_small","threat":"characters.zombie"}}
 }
 
 func _init(asset_catalog: RefCounted) -> void:
 	catalog=asset_catalog
+
+static func model_limit(version:int)->int:
+	return LEGACY_MAX_MODELS if version==1 else (24 if version==2 else MAX_MODELS)
+
+func design(pack:String)->String:
+	var selected:Dictionary=packs.get(pack,{})
+	if selected.has("design"): return selected.design
+	return pack if pack in DESIGNS else ("deadwood" if pack=="wasteland" else "ember-vale")
+
+# Catalog rocks also retain their legacy prop role for existing worlds.
+static func scatter_model(row:Dictionary)->bool:
+	return row.get("role")=="vegetation" or (row.get("category")=="Rocks" and str(row.get("id","")).begins_with("nature."))
+
+func accepts_pool(version:int,slot:String,category:String)->bool:
+	if slot not in VegetationConfig.CATEGORIES or category not in VegetationConfig.CATEGORIES: return false
+	return slot==category if version>=2 else family(slot)==family(category)
+
+# Report actual sources. A reference to a bundled model still mixes styles.
+static func source_label(refs:Array)->String:
+	if refs.is_empty(): return "Standard"
+	var own:=0
+	for ref in refs:
+		if ref.begins_with("local:") or ref.begins_with("pack."): own+=1
+	if own==0: return "Catalog"
+	return "Pack" if own==refs.size() else "Mixed"
+
+static func coverage(data:Dictionary)->Dictionary:
+	var report:={"vegetation":0,"props":0,"other":[]}
+	for group in ["vegetation","roles","replacements"]:
+		var keys:Array=VegetationConfig.CATEGORIES if group=="vegetation" else (ROLES.keys() if group=="roles" else ["crate"])
+		for slot in keys:
+			if slot=="threat": continue
+			var refs:Variant=data.get(group,{}).get(slot,[])
+			var origin:=source_label(refs if refs is Array else [refs])
+			if origin=="Pack": report["vegetation" if group=="vegetation" else "props"]+=1
+			else: report.other.append(str(slot).replace("_"," ").capitalize()+" ("+origin+")")
+	return report
 
 func has_pack(id: String) -> bool:
 	return packs.has(id)
@@ -51,15 +93,20 @@ func import_bytes(bytes: PackedByteArray, persist := true, validate_only := fals
 	error=""
 	if bytes.is_empty() or bytes.size()>MAX_BYTES: return fail("Pack must be at most 12 MiB.")
 	var p: Variant=JSON.parse_string(bytes.get_string_from_utf8())
-	if not p is Dictionary or p.get("format")!="hannes-asset-pack" or p.get("version")!=1: return fail("Not a HANNES asset pack v1.")
+	if not p is Dictionary or p.get("format")!="hannes-asset-pack" or (p.get("version")!=1 and p.get("version")!=2 and p.get("version")!=3): return fail("Expected a HANNES asset pack v1, v2 or v3.")
+	var version:=int(p.version)
+	if version==3 and p.get("design","ember-vale") not in DESIGNS: return fail("Choose a supported world design.")
+	if version>=2 and (not p.get("style","") is String or p.get("style","").length()>60 or "\n" in p.get("style","") or "\r" in p.get("style","")): return fail("Style must be a short label.")
 	for k in p:
+		if k=="style" and version>=2: continue
+		if k=="design" and version==3: continue
 		if not k in ["format","version","id","name","author","license","notice","models","replacements","vegetation","roles"]: return fail("Unknown pack field.")
 	if not slug(p.get("id")): return fail("Use a pack ID with 1–40 lowercase letters, digits or hyphens.")
 	if not validate_only and packs.has(p.id): return fail("Pack ID already in use. Choose the installed pack or use a different ID.")
-	if not validate_only and packs.size()>=MAX_PACKS+2: return fail("This device already has the maximum of four custom packs.")
+	if not validate_only and packs.size()>=MAX_PACKS+2: return fail("This device already has the maximum of eight custom packs.")
 	if not label_ok(p.get("name"),60) or not label_ok(p.get("author"),120) or not label_ok(p.get("license"),120) or not label_ok(p.get("notice"),8000): return fail("Pack name, author, license and notice are required.")
 	var models: Variant=p.get("models",[])
-	if not models is Array or models.size()>MAX_MODELS: return fail("A pack may contain up to 16 models.")
+	if not models is Array or models.size()>model_limit(version): return fail("This pack supports up to %d models."%model_limit(version))
 	var rows: Dictionary={}
 	var decoded: Dictionary={}
 	var pixels:=0
@@ -74,7 +121,7 @@ func import_bytes(bytes: PackedByteArray, persist := true, validate_only := fals
 		var size: Variant=m.get("size_m",1.0)
 		var hint: Variant=m.get("collision","none")
 		var encoded: Variant=m.get("glb")
-		if rows.has(id) or not cat is String or not (cat in VegetationConfig.CATEGORIES or cat=="Props") or not axis in ["longest","height"] or not (size is int or size is float) or not is_finite(float(size)) or float(size)<.05 or float(size)>20 or not hint in ["none","static","trunk"]: return fail("Invalid model metadata.")
+		if rows.has(id) or not cat is String or not cat in CATEGORIES or not axis in ["longest","height"] or not (size is int or size is float) or not is_finite(float(size)) or float(size)<.05 or float(size)>20 or not hint in ["none","static","trunk"]: return fail("Invalid model metadata.")
 		if not encoded is String or encoded.length()>ceilf(CustomModel.MAX_BYTES/3.0)*4: return fail("Invalid embedded GLB.")
 		var raw:=Marshalls.base64_to_raw(encoded)
 		if raw.is_empty() or Marshalls.raw_to_base64(raw)!=encoded: return fail("Invalid GLB encoding.")
@@ -92,32 +139,37 @@ func import_bytes(bytes: PackedByteArray, persist := true, validate_only := fals
 	var replacements: Variant=p.get("replacements",{})
 	var vegetation: Variant=p.get("vegetation",{})
 	var roles: Variant=p.get("roles",{})
-	if not replacements is Dictionary or not vegetation is Dictionary or not roles is Dictionary or replacements.size()>120 or vegetation.size()>10 or roles.size()>ROLES.size(): return fail("Invalid pack mappings.")
+	if not replacements is Dictionary or not vegetation is Dictionary or not roles is Dictionary or replacements.size()>120 or vegetation.size()>VegetationConfig.CATEGORIES.size() or roles.size()>ROLES.size(): return fail("Invalid pack mappings.")
 	for id in replacements:
 		var base: Dictionary=catalog.entry(id)
 		var target:=resolve_reference(replacements[id],p.id,rows)
 		if (id!="crate" and (base.is_empty() or id.begins_with("pack."))) or target.is_empty() or (base.get("role")=="actor")!=(target.role=="actor"): return fail("Invalid anchor replacement: "+str(id))
 		replacements[id]=target.id
 	for cat in vegetation:
-		if not cat in VegetationConfig.CATEGORIES or not vegetation[cat] is Array or vegetation[cat].is_empty() or vegetation[cat].size()>16: return fail("Invalid vegetation pool.")
+		if not cat in VegetationConfig.CATEGORIES or not vegetation[cat] is Array or vegetation[cat].is_empty() or vegetation[cat].size()>POOL_LIMIT: return fail("Invalid vegetation pool.")
 		for i in vegetation[cat].size():
 			var target:=resolve_reference(vegetation[cat][i],p.id,rows)
-			if target.is_empty() or target.role!="vegetation" or family(cat)!=family(target.category): return fail("Incompatible vegetation category: "+str(cat))
+			if target.is_empty() or not scatter_model(target) or not accepts_pool(version,cat,target.category): return fail("Incompatible vegetation category: "+str(cat))
+			if version>=2 and target.id in vegetation[cat].slice(0,i): return fail("Duplicate model in "+str(cat))
 			vegetation[cat][i]=target.id
 	for slot in roles:
 		var target:=resolve_reference(roles[slot],p.id,rows)
 		if not ROLES.has(slot) or target.is_empty() or (target.role=="actor")!=(slot=="threat") or (slot!="threat" and target.role!="prop"): return fail("Incompatible gameplay role: "+str(slot))
 		roles[slot]=target.id
 	if validate_only: return p.id
-	if persist:
+	var path:String=store.path_join(p.id+".hannespack")
+	if persist and FileAccess.file_exists(path): return fail("Pack ID already in use locally. Choose a different ID.")
+	if persist and not deferred:
 		if DirAccess.make_dir_recursive_absolute(store)!=OK: return fail("Cannot create local pack storage.")
-		var f:=FileAccess.open(store.path_join(p.id+".hannespack"),FileAccess.WRITE)
+		var f:=FileAccess.open(path,FileAccess.WRITE)
 		if f==null: return fail("Cannot save pack locally.")
 		f.store_buffer(bytes)
 		if f.get_error()!=OK: return fail("Could not save pack.")
 		f.close()
 	for id in rows: catalog.register_external(rows[id],decoded[id])
-	packs[p.id]={"name":p.name,"author":p.author,"license":p.license,"notice":p.notice,"replacements":replacements,"vegetation":vegetation,"roles":roles,"source":bytes}
+	packs[p.id]={"version":version,"style":p.get("style",""),"name":p.name,"author":p.author,"license":p.license,"notice":p.notice,"replacements":replacements,"vegetation":vegetation,"roles":roles,"source":bytes,"digest":preload("res://scripts/sound_library.gd").digest(bytes)}
+	if version==3: packs[p.id].design=p.get("design","ember-vale")
+	if persist: packs[p.id].path=path
 	return p.id
 
 # Copy transforms, not the mesh resources. Identical vertex fit for Studio preview
@@ -164,7 +216,8 @@ func load_local() -> void:
 		if not file.ends_with(".hannespack") or packs.size()>=MAX_PACKS+2: continue
 		var f:=FileAccess.open(store.path_join(file),FileAccess.READ)
 		if f==null or f.get_length()>MAX_BYTES: continue
-		import_bytes(f.get_buffer(f.get_length()),false)
+		var id:=import_bytes(f.get_buffer(f.get_length()),false)
+		if not id.is_empty(): packs[id].path=store.path_join(file)
 
 func notices(pack: String, assigned: Dictionary) -> String:
 	var ids: Array=[pack]

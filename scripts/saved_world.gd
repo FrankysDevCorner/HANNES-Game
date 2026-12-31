@@ -72,6 +72,8 @@ static func decode_rules(raw:Variant)->Dictionary:
 				var atmosphere:=decode_environment(value)
 				if atmosphere.is_empty(): return {}
 				decoded.atmospheres[mode]=atmosphere
+	# R73 and earlier store four complete profiles. Upgrade only the new slot.
+	if not decoded.has("ridge"): decoded.ridge=Rules.mode_defaults("ridge")
 	var clean:=Rules.validated(decoded)
 	return clean if same(encode(clean),encode(decoded)) else {}
 
@@ -240,7 +242,7 @@ func decode_archive(zip:ZIPReader,entries:Dictionary)->Dictionary:
 	if env.is_empty(): return fail("Invalid saved atmosphere.")
 	if not same(audio,m.audio): return fail("Invalid saved audio settings.")
 	if rules.is_empty(): return fail("Invalid saved mode rules or atmospheres.")
-	if not (m.mode is int or m.mode is float) or m.mode!=floorf(m.mode) or m.mode<0 or m.mode>4:return fail("Invalid saved game mode.")
+	if not (m.mode is int or m.mode is float) or m.mode!=floorf(m.mode) or m.mode<0 or m.mode>Rules.MODE_IDS.size() or (m.mode==5 and not m.rules.has("ridge")):return fail("Invalid saved game mode.")
 	# Embedded packs win over same-ID local packs. No disk registration or
 	# preference writes are performed by loading; unrelated local packs remain available.
 	library.packs.load_local()

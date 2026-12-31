@@ -3,9 +3,8 @@ extends RefCounted
 ## fog. Only runtime-created, pathless ImageTextures enter portable scenes.
 const Profiles=preload("res://scripts/environment_profiles.gd")
 static var textures:Dictionary={}
-# One map for the entire playable terrain, regardless of sun direction.
-# Godot's directional maps are still camera-relative. Remove the cascade
-# boundaries and put distance fading beyond the terrain, not across it.
+# One directional light covers all terrain meshes. Splits depend only on
+# the global scaled bounds, never on a chunk, its visibility or the player.
 const SHADOW_FADE_START:=0.9
 const SHADOW_MARGIN_METRES:=50.0
 const MIN_SHADOW_DISTANCE:=100.0
@@ -15,12 +14,40 @@ static func shadow_distance(span:Vector3)->float:
 	# The margin allows for player height, nearby structures and vegetation.
 	return maxf(MIN_SHADOW_DISTANCE,ceilf((span.length()+SHADOW_MARGIN_METRES)/SHADOW_FADE_START))
 
+# Keep the first two ranges fixed in metres for close-up detail. With
+# split blending the second map already contributes at 2 m. Use a 3:1
+# progression on a standard 100 m square, then grow the third endpoint
+# with the square root of the coverage distance on larger worlds.
+const NEAR_END_METRES:=4.0
+const MID_END_METRES:=12.0
+const MIN_FAR_END_METRES:=36.0
+const FAR_SCALE_METRES:=6.0
+
+static func cascade_splits(distance:float)->Vector3:
+	var far_end:=maxf(MIN_FAR_END_METRES,sqrt(FAR_SCALE_METRES*distance))
+	return Vector3(NEAR_END_METRES,MID_END_METRES,far_end)/distance
+
 static func apply_sun_shadows(world:Node3D,sun:DirectionalLight3D,profile:Dictionary)->void:
 	var span:Vector3=world.get_meta("terrain_shadow_span",Vector3.ZERO)
 	var distance:=shadow_distance(span)
-	sun.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
+	var splits:=cascade_splits(distance)
+	sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_split_1=splits.x
+	sun.directional_shadow_split_2=splits.y
+	sun.directional_shadow_split_3=splits.z
+	# At grazing light angles the default normal offset moves the ground
+	# shadow by a different distance in each cascade. Use back faces of
+	# closed casters to avoid self-shadowing without that normal offset.
+	# A small depth bias remains for surfaces rendered from both sides.
+	sun.shadow_reverse_cull_face=true
+	sun.shadow_normal_bias=0.0
+	sun.shadow_bias=0.01
+	sun.directional_shadow_blend_splits=true
 	sun.directional_shadow_max_distance=distance
-	sun.directional_shadow_pancake_size=0.0
+	# Leave room toward the sun for off-screen casters. With zero depth
+	# even a nearby tree behind the camera can lose branches on a wall.
+	# Bound the extra range to preserve depth precision on large maps.
+	sun.directional_shadow_pancake_size=64.0
 	sun.directional_shadow_fade_start=SHADOW_FADE_START
 	sun.shadow_enabled=profile.shadows
 	# The camera far plane is also a hard upper bound for shadow coverage.

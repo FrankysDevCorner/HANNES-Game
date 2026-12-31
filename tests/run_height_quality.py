@@ -36,11 +36,11 @@ with tempfile.TemporaryDirectory(prefix="hannes-r42-focused-") as name:
         shutil.copy(TEST/script,standalone/"verify.gd")
         run(["--editor","--import","--quit"],project=standalone,cwd=temp)
         run(["--script","verify.gd","--","standalone"],portable,project=standalone,cwd=temp)
-    run(["--script",TEST/"navigation_smoke.gd","--",FIX/"studio-controlled-vegetation.zip",FIX/"studio-neutral-anchors.zip",FIX/"studio-world.zip"],"R31 NAVIGATION: 0 errors / 45 checks",cwd=temp)
+    run(["--script",TEST/"navigation_smoke.gd","--",FIX/"studio-controlled-vegetation.zip",FIX/"studio-neutral-anchors.zip",FIX/"studio-world.zip"],"R77 NAVIGATION: 0 errors / 56 checks",cwd=temp)
     # Shared walker fall-limit change also exercises real locomotion/audio.
     for script,marker,modes,checks in [
         ("footsteps_smoke.gd","R36 FOOTSTEPS: 0 errors / 57 checks",("experiment","horror"),7),
-        ("event_audio_smoke.gd","R37 EVENT AUDIO: 0 errors / 82 checks",("experiment","horror","action","survival","exploration"),6),
+        ("event_audio_smoke.gd","R37 EVENT AUDIO: 0 errors / 85 checks",("experiment","horror","action","survival","exploration"),6),
     ]:
         exports=temp/(script+"-exports")
         exports.mkdir()

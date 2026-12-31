@@ -232,7 +232,7 @@ func build(data: Dictionary) -> Node3D:
 	for z in range(0,h-1,CHUNK):
 		for x in range(0,w-1,CHUNK):
 			terrain_chunk(ground,x,z,mini(x+CHUNK,w-1),mini(z+CHUNK,h-1),mat)
-	finish_world(position_at(spec.spawn))
+	finish_world(position_at(spec.spawn),float(spec.get("spawn_yaw",0)))
 	return world
 
 ## Keep the authored travel width, not the vegetation clearance shoulder.
@@ -248,7 +248,8 @@ func footstep_road_segments() -> PackedVector3Array:
 			result.append(Vector3(b.x,radius,b.y))
 	return result
 
-func finish_world(spawn_position: Vector3) -> void:
+func finish_world(spawn_position: Vector3,heading:float) -> void:
+	preload("res://scripts/world_design.gd").apply(world,spec.get("game_design","ember-vale"))
 	var footstep_roads:=footstep_road_segments()
 	if not footstep_roads.is_empty(): world.set_meta("footstep_roads",footstep_roads)
 	var buildings := group(world,"Buildings")
@@ -285,7 +286,7 @@ func finish_world(spawn_position: Vector3) -> void:
 	var player := CharacterBody3D.new()
 	player.set_script(Walker)
 	player.position = spawn_position+Vector3.UP*1.1
-	player.rotation_degrees.y = float(spec.get("spawn_yaw",0))
+	player.rotation_degrees.y = heading
 	player.floor_max_angle = deg_to_rad(50)
 	player.floor_snap_length = .4
 	var col := CollisionShape3D.new()

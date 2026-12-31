@@ -110,7 +110,7 @@ func validate_scene(world: Node3D,standalone: bool=false) -> void:
 		triangles+=int(faces.size()/3)
 		for surface in v.mesh.get_surface_count():
 			var arrays:=v.mesh.surface_get_arrays(surface)
-			meshes_ok=meshes_ok and arrays[Mesh.ARRAY_VERTEX]!=null and arrays[Mesh.ARRAY_TEX_UV]!=null and v.mesh.surface_get_material(surface)!=null
+			meshes_ok=meshes_ok and arrays[Mesh.ARRAY_VERTEX]!=null and arrays[Mesh.ARRAY_COLOR]!=null and arrays[Mesh.ARRAY_COLOR].size()==arrays[Mesh.ARRAY_VERTEX].size() and v.mesh.surface_get_material(surface)!=null
 		for record in placements:
 			var p: Vector3=record.position
 			var key:=family_of(category)+str(p)
@@ -124,7 +124,7 @@ func validate_scene(world: Node3D,standalone: bool=false) -> void:
 				points_ok=points_ok and float(record.scale)>=.75 and float(record.scale)<=1.25
 	check(grounded and ground_checked>0,"baked bush/plant/flower vertices touch the ground in the actual scene")
 	check(points_ok,"unique finite placements, independent zone categories and transforms")
-	check(meshes_ok and triangles==int(veg.get_meta("scatter_triangle_count",0)),"editable batches with retained UV/materials, exact triangle accounting")
+	check(meshes_ok and triangles==int(veg.get_meta("scatter_triangle_count",0)),"editable batches with retained vertex colors/materials, exact triangle accounting")
 	check(total==int(veg.get_meta("scatter_count",0)) and total>0,"scatter count matches actual geometry")
 	check(collision_count==family_count(counts,"Trees")+int(counts.get("Rocks",0)),"only trees and rocks get collider proxies")
 	for family in FAMILIES:
@@ -133,7 +133,7 @@ func validate_scene(world: Node3D,standalone: bool=false) -> void:
 	check(variants.get("Trees",{}).size()>1,"random tree model diversity")
 	check(triangles<=6250000,"bounded aggregate geometry")
 	check(int(veg.get_meta("tree_count",0))==family_count(counts,"Trees"),"mixed zones replace the original trees")
-	check(world.get_meta("bundled_assets",false),"third-party asset notice flag")
+	check(world.get_meta("bundled_assets",false),"model notice flag")
 	print("MIX COUNTS ",counts," triangles ",triangles," batches ",layers(veg).size()," standalone ",standalone)
 
 func run() -> void:
@@ -205,6 +205,9 @@ func run() -> void:
 	panel.spacings["Grass"].value=.4
 	panel.rotation_input.button_pressed=false
 	panel.variation_input.value=0
+	await process_frame
+	await process_frame
+	panel.placement_button.button_pressed=true
 	await process_frame
 	await process_frame
 	panel.recipe_scroll.ensure_control_visible(panel.seed_input)

@@ -1,6 +1,6 @@
 {
   "id": "hannes-game",
-  "version": "0.60.0",
+  "version": "0.88.0",
   "protocol": "hannes-web-play-v2",
   "worldFormat": 2,
   "entry": "index.html",
@@ -21,6 +21,8 @@
     "action-fps-v1",
     "survival-v1",
     "exploration-v1",
+    "signal-ridge-v1",
+    "signal-ridge-shuttle-v1",
     "game-mode-studio-v1",
     "studio-navigation-v1",
     "environment-studio-v1",

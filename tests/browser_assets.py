@@ -67,7 +67,7 @@ with sync_playwright() as pw:
                 archive=temp/'project.zip';archive.write_bytes(base64.b64decode(encoded))
                 standalone=temp/'standalone';standalone.mkdir()
                 with zipfile.ZipFile(archive) as z:
-                    assert 'THIRD-PARTY-NOTICES.txt' in z.namelist()
+                    assert 'HANNES-MODELS.txt' in z.namelist()
                     z.extractall(standalone)
                 shutil.copy(ROOT/'tests'/script,standalone/'verify.gd')
                 subprocess.run([godot,'--headless','--path',str(standalone),'--editor','--import','--quit'],check=True,capture_output=True)

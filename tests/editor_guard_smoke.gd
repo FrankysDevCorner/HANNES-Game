@@ -31,6 +31,13 @@ func run()->void:
 	var args:=OS.get_cmdline_user_args()
 	if args.is_empty():quit(1);return
 	app=load("res://main.tscn").instantiate()
+	# Do not read or overwrite the developer’s saved settings.
+	var prefix:="user://editor_guard-"+str(Time.get_ticks_usec())
+	app.graphics_store.path=prefix+"-graphics_store.cfg"
+	app.environment_store.path=prefix+"-environment_store.cfg"
+	app.rules_store.path=prefix+"-rules_store.cfg"
+	app.audio_store.path=prefix+"-audio_store.cfg"
+	app.asset_choices.path=prefix+"-asset_choices.cfg"
 	root.add_child(app)
 	await settle()
 	check(await app.import_studio_world(FileAccess.get_file_as_bytes(args[0])),"import")
@@ -88,6 +95,8 @@ func run()->void:
 	check(app.discard_dialog.visible,"Assets & Vegetation protects choices")
 	await discard()
 	app.open_asset_panel()
+	app.asset_panel.browse_button.pressed.emit()
+	await settle()
 	app.asset_panel.create_pack_button.pressed.emit()
 	await settle()
 	var pack=app.asset_panel.pack_studio
@@ -97,7 +106,9 @@ func run()->void:
 	check(pack.confirmation.visible and app.session_state().draft,"pack has a single guard")
 	pack.confirmation.get_ok_button().pressed.emit()
 	await settle()
-	check(app.active_editor()==app.asset_panel and not app.session_state().draft,"discard pack returns to parent")
+	check(app.active_editor()==app.asset_panel.browser and not app.session_state().draft,"discard pack returns to gallery")
+	press(KEY_ESCAPE)
+	await settle()
 	press(KEY_F2)
 	await settle()
 	app.open_rules_panel()
@@ -124,5 +135,10 @@ func run()->void:
 	check(await app.select_game_mode(0) and app.session_state()==base,"return to Free Play")
 	app.queue_free()
 	await settle()
+	DirAccess.remove_absolute(prefix+"-graphics_store.cfg")
+	DirAccess.remove_absolute(prefix+"-environment_store.cfg")
+	DirAccess.remove_absolute(prefix+"-rules_store.cfg")
+	DirAccess.remove_absolute(prefix+"-audio_store.cfg")
+	DirAccess.remove_absolute(prefix+"-asset_choices.cfg")
 	print("R56 EDITOR GUARD: %s errors / %s checks"%[errors,checks])
 	quit(1 if errors else 0)

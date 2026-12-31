@@ -7,12 +7,12 @@ const WOOD_COUNT:=3
 const FOOD_COUNT:=4
 const WATER_COUNT:=4
 var error:=""
+var planner:=GroundPlanner.new()
 
 func plan(world: Node3D,builder: RefCounted,settings: Dictionary={}) -> Dictionary:
 	settings=Rules.validated_mode("survival",settings)
 	error=""
-	var planner:=GroundPlanner.new()
-	var graph:=planner.build_graph(world,builder)
+	var graph:=planner.build_graph(world,builder,settings)
 	if graph.is_empty():
 		error=planner.error
 		return {}
@@ -24,7 +24,7 @@ func plan(world: Node3D,builder: RefCounted,settings: Dictionary={}) -> Dictiona
 	# the spawn; choose distinct locations with spacing across that area.
 	var camp:=choose(pts,occupied,origin,clampf(step*5.0,6.0,15.0),maxf(2.0,step*1.1),maxf(12.0,step*8.0))
 	if camp<0:
-		error="No suitable connected dry camp site near the Free Play spawn."
+		error="No suitable dry camp site near the player start."
 		return {}
 	occupied.append(camp)
 	var wood:=PackedInt32Array()
@@ -36,7 +36,8 @@ func plan(world: Node3D,builder: RefCounted,settings: Dictionary={}) -> Dictiona
 	var target_distances: Array[float]=[.32,.42,.55,.72,.68,.85,.85,.55,.95,1.05,1.10]
 	# At least the original four of each, plus sufficient supplies for the
 	# selected duration/drains and one extra unit of margin.
-	var counts: Dictionary={"wood":int(settings.wood_required),"food":maxi(FOOD_COUNT,ceili((float(settings.duration)*float(settings.food_drain)-70.0)/35.0)+1),"water":maxi(WATER_COUNT,ceili((float(settings.duration)*float(settings.water_drain)-65.0)/40.0)+1)}
+	var counts:=Rules.Anchors.counts("survival",settings)
+	counts.erase("camp")
 	var placed: Dictionary={"wood":0,"food":0,"water":0}
 	var selected: Array[String]=[]
 	var distances: Array[float]=[]
@@ -65,7 +66,11 @@ func plan(world: Node3D,builder: RefCounted,settings: Dictionary={}) -> Dictiona
 			"wood": wood.append(index)
 			"food": food.append(index)
 			"water": water.append(index)
-	return {"positions":pts,"edges":graph.edges,"camp":camp,"wood":wood,"food":food,"water":water,"rules":settings}
+	var result:={"positions":pts,"edges":graph.edges,"camp":camp,"wood":wood,"food":food,"water":water,"rules":settings}
+	if not planner.place_anchors("survival",result):
+		error=planner.error
+		return {}
+	return result
 
 func choose(pts: PackedVector3Array,used: PackedInt32Array,origin: Vector3,wanted: float,clearance: float,radius: float) -> int:
 	var chosen:=-1

@@ -16,6 +16,7 @@ def run(args, expected=None, project=root):
     if expected and expected not in log:
         raise SystemExit('Expected test inventory missing: '+expected)
     return log
+subprocess.run([sys.executable, str(root/'tests/theme_inventory.py')], check=True)
 run(['--editor','--import','--quit'])
 log=run(['--fixed-fps','60','--script','tests/smoke.gd'],'SUMMARY 39/39 passed')
 run(['--fixed-fps','60','--script','tests/bridge_smoke.gd'],'BRIDGE SUMMARY 27/27 passed')
@@ -84,8 +85,8 @@ for fixture,script,marker,standalone_marker in [
         run(['--script','tests/'+script,'--',str(root/'fixtures'/fixture),str(archive)],marker)
         standalone=temp/'standalone';standalone.mkdir()
         with zipfile.ZipFile(archive) as z:
-            assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','world.scn','LICENSE','README.md','THIRD-PARTY-NOTICES.txt'})
-            assert b'Quaternius' in z.read('THIRD-PARTY-NOTICES.txt')
+            assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','world.scn','LICENSE','README.md','HANNES-MODELS.txt'})
+            assert b'Ember Vale' in z.read('HANNES-MODELS.txt')
             z.extractall(standalone)
         shutil.copy(root/'tests'/script,standalone/'verify.gd')
         run(['--editor','--import','--quit'],project=standalone)
@@ -102,8 +103,8 @@ with tempfile.TemporaryDirectory(prefix='hannes-r191-standalone-') as name:
     run(['--script','tests/'+script,'--',str(root/'fixtures/studio-two-vegetation-separate.zip'),str(root/'fixtures/studio-two-vegetation-overlap.zip'),str(archive)],'VEGETATION OVERLAP: 0 errors / 36 checks')
     standalone=temp/'standalone';standalone.mkdir()
     with zipfile.ZipFile(archive) as z:
-        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','world.scn','LICENSE','README.md','THIRD-PARTY-NOTICES.txt'})
-        assert b'Quaternius' in z.read('THIRD-PARTY-NOTICES.txt')
+        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','world.scn','LICENSE','README.md','HANNES-MODELS.txt'})
+        assert b'Ember Vale' in z.read('HANNES-MODELS.txt')
         z.extractall(standalone)
     shutil.copy(root/'tests'/script,standalone/'verify.gd')
     run(['--editor','--import','--quit'],project=standalone)
@@ -120,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix='hannes-r22-standalone-') as name:
     run(['--script','tests/'+script,'--',str(root/'fixtures/studio-controlled-vegetation.zip'),str(archive)],'GRASS CHUNKS: 0 errors / 33 checks')
     standalone=temp/'standalone';standalone.mkdir()
     with zipfile.ZipFile(archive) as z:
-        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','world.scn','LICENSE','README.md','THIRD-PARTY-NOTICES.txt'})
+        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','world.scn','LICENSE','README.md','HANNES-MODELS.txt'})
         assert z.read('scripts/vegetation_batch.gd')==(root/'scripts/vegetation_batch.gd').read_bytes()
         z.extractall(standalone)
     shutil.copy(root/'tests'/script,standalone/'verify.gd')
@@ -137,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix='hannes-r23-standalone-') as name:
     run(['--script','tests/'+script,'--',str(root/'fixtures/studio-two-vegetation-overlap.zip'),str(archive)],'VEGETATION INSTANCING: 0 errors / 83 checks')
     standalone=temp/'standalone';standalone.mkdir()
     with zipfile.ZipFile(archive) as z:
-        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','world.scn','LICENSE','README.md','THIRD-PARTY-NOTICES.txt'})
+        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','world.scn','LICENSE','README.md','HANNES-MODELS.txt'})
         assert z.read('scripts/vegetation_batch.gd')==(root/'scripts/vegetation_batch.gd').read_bytes()
         z.extractall(standalone)
     shutil.copy(root/'tests'/script,standalone/'verify.gd')
@@ -175,7 +176,7 @@ with tempfile.TemporaryDirectory(prefix='hannes-r24-standalone-') as name:
     run(['--script','tests/'+script,'--',str(root/'fixtures/studio-controlled-vegetation.zip'),str(archive)],'HORROR MODE: 0 errors / 41 checks')
     standalone=temp/'standalone';standalone.mkdir()
     with zipfile.ZipFile(archive) as z:
-        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','scripts/horror_mode.gd','scripts/chase_navigation.gd','world.scn','LICENSE','README.md','THIRD-PARTY-NOTICES.txt'})
+        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','scripts/horror_mode.gd','scripts/chase_navigation.gd','world.scn','LICENSE','README.md','HANNES-MODELS.txt'})
         assert z.read('scripts/horror_mode.gd')==(root/'scripts/horror_mode.gd').read_bytes()
         z.extractall(standalone)
     shutil.copy(root/'tests'/script,standalone/'verify.gd')
@@ -209,7 +210,7 @@ with tempfile.TemporaryDirectory(prefix='hannes-r27-standalone-') as name:
     run(['--script','tests/'+script,'--',str(root/'fixtures/studio-controlled-vegetation.zip'),str(archive)],'ACTION MODE: 0 errors / 46 checks')
     standalone=temp/'standalone';standalone.mkdir()
     with zipfile.ZipFile(archive) as z:
-        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','scripts/action_mode.gd','scripts/chase_navigation.gd','world.scn','LICENSE','README.md','THIRD-PARTY-NOTICES.txt'})
+        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','scripts/action_mode.gd','scripts/chase_navigation.gd','world.scn','LICENSE','README.md','HANNES-MODELS.txt'})
         assert z.read('scripts/action_mode.gd')==(root/'scripts/action_mode.gd').read_bytes()
         z.extractall(standalone)
     shutil.copy(root/'tests'/script,standalone/'verify.gd')
@@ -227,7 +228,7 @@ with tempfile.TemporaryDirectory(prefix='hannes-r28-standalone-') as name:
     run(['--script','tests/'+script,'--',str(root/'fixtures/studio-controlled-vegetation.zip'),str(archive)],'SURVIVAL MODE: 0 errors / 55 checks')
     standalone=temp/'standalone';standalone.mkdir()
     with zipfile.ZipFile(archive) as z:
-        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','scripts/survival_mode.gd','world.scn','LICENSE','README.md','THIRD-PARTY-NOTICES.txt'})
+        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','scripts/survival_mode.gd','world.scn','LICENSE','README.md','HANNES-MODELS.txt'})
         assert z.read('scripts/survival_mode.gd')==(root/'scripts/survival_mode.gd').read_bytes()
         z.extractall(standalone)
     shutil.copy(root/'tests'/script,standalone/'verify.gd')
@@ -245,7 +246,7 @@ with tempfile.TemporaryDirectory(prefix='hannes-r29-standalone-') as name:
     run(['--script','tests/'+script,'--',str(root/'fixtures/studio-controlled-vegetation.zip'),str(archive)],'EXPLORATION MODE: 0 errors / 60 checks')
     standalone=temp/'standalone';standalone.mkdir()
     with zipfile.ZipFile(archive) as z:
-        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','scripts/exploration_mode.gd','world.scn','LICENSE','README.md','THIRD-PARTY-NOTICES.txt'})
+        assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd','scripts/exploration_mode.gd','world.scn','LICENSE','README.md','HANNES-MODELS.txt'})
         assert z.read('scripts/exploration_mode.gd')==(root/'scripts/exploration_mode.gd').read_bytes()
         z.extractall(standalone)
     shutil.copy(root/'tests'/script,standalone/'verify.gd')
@@ -263,7 +264,7 @@ with tempfile.TemporaryDirectory(prefix='hannes-r30-rules-') as name:
     for mode,count in [('horror',7),('action',9),('survival',10),('exploration',7)]:
         standalone=temp/mode;standalone.mkdir()
         with zipfile.ZipFile(temp/(mode+'.zip')) as z:
-            assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd',f'scripts/{mode}_mode.gd','world.scn','LICENSE','README.md','THIRD-PARTY-NOTICES.txt'} | ({'scripts/chase_navigation.gd'} if mode in ('horror','action') else set()))
+            assert {i.filename for i in z.infolist() if not i.is_dir()}==with_script_uids({'project.godot','scripts/walker.gd','scripts/footstep_player.gd','scripts/vegetation_batch.gd',f'scripts/{mode}_mode.gd','world.scn','LICENSE','README.md','HANNES-MODELS.txt'} | ({'scripts/chase_navigation.gd'} if mode in ('horror','action') else set()))
             assert z.read(f'scripts/{mode}_mode.gd')==(root/'scripts'/f'{mode}_mode.gd').read_bytes()
             assert b'Configured game rules (embedded in the mission)' in z.read('README.md')
             z.extractall(standalone)
@@ -274,8 +275,8 @@ with tempfile.TemporaryDirectory(prefix='hannes-r30-rules-') as name:
 print('R30 QUALITY GATE: 76 rule studio checks, 33 configured standalone checks, four independent startups.')
 
 # R31: unified navigation, dialogs, draft isolation, geometry and bare-world packs.
-run(['--script','tests/navigation_smoke.gd','--',str(root/'fixtures/studio-controlled-vegetation.zip'),str(root/'fixtures/studio-neutral-anchors.zip'),str(root/'fixtures/studio-world.zip')],'R31 NAVIGATION: 0 errors / 46 checks')
-print('R31 QUALITY GATE: 45 navigation, transaction, layout and bare-world pack checks.')
+run(['--script','tests/navigation_smoke.gd','--',str(root/'fixtures/studio-controlled-vegetation.zip'),str(root/'fixtures/studio-neutral-anchors.zip'),str(root/'fixtures/studio-world.zip')],'R77 NAVIGATION: 0 errors / 56 checks')
+print('R77 QUALITY GATE: 56 navigation, transaction, layout and bare-world pack checks.')
 
 # R32: actual environment controls, world-local persistence and portable skies.
 with tempfile.TemporaryDirectory(prefix='hannes-r32-environment-') as name:
@@ -312,6 +313,9 @@ with tempfile.TemporaryDirectory(prefix='hannes-r33-mode-atmospheres-') as name:
         run(['--script','verify.gd','--','standalone',mode],f'R33 STANDALONE {mode}: 0 errors / 5 checks',standalone)
         run(['--quit-after','20'],project=standalone)
 print('R33 QUALITY GATE: 58 mode atmosphere checks, 30 standalone checks, six independent startups.')
+
+with tempfile.TemporaryDirectory(prefix='hannes-r81-preferences-') as name:
+    run(['--script','tests/preferences_smoke.gd','--',str(root/'fixtures/studio-neutral-anchors.zip'),name],'R81 PREFERENCES: 0 errors / 36 checks')
 
 # R34: actual audio controls, loop resources, transactional mix and standalone.
 with tempfile.TemporaryDirectory(prefix='hannes-r34-audio-studio-') as name:
@@ -368,7 +372,7 @@ print('R36 QUALITY GATE: 57 footstep checks, 14 independent portable checks.')
 # R37: real event hooks, independent game/enemy mixes, bounded voices and all exports.
 with tempfile.TemporaryDirectory(prefix='hannes-r37-events-') as name:
     temp=pathlib.Path(name); script='event_audio_smoke.gd'
-    run(['--script','tests/'+script,'--',str(root/'fixtures/studio-controlled-vegetation.zip'),str(root/'fixtures/studio-neutral-anchors.zip'),str(temp)],'R37 EVENT AUDIO: 0 errors / 82 checks')
+    run(['--script','tests/'+script,'--',str(root/'fixtures/studio-controlled-vegetation.zip'),str(root/'fixtures/studio-neutral-anchors.zip'),str(temp)],'R37 EVENT AUDIO: 0 errors / 85 checks')
     with zipfile.ZipFile(temp/'silent.zip') as z:
         assert 'scripts/event_audio.gd' not in z.namelist()
     for mode in ('experiment','horror','action','survival','exploration'):
@@ -380,7 +384,113 @@ with tempfile.TemporaryDirectory(prefix='hannes-r37-events-') as name:
         shutil.copy(root/'tests'/script,standalone/'verify.gd')
         run(['--editor','--import','--quit'],project=standalone)
         run(['--script','verify.gd','--','standalone',mode],f'R37 EVENT STANDALONE {mode}: 0 errors / 6 checks',standalone)
-print('R37 QUALITY GATE: 82 event audio checks, 30 independent portable checks.')
+print('R37 QUALITY GATE: 85 event audio checks, 30 independent portable checks.')
+
+with tempfile.TemporaryDirectory(prefix="hannes-r87-collection-") as name:
+    temp=pathlib.Path(name)
+    run(["--script",root/"tests/collection_smoke.gd","--",root/"docs/examples/themes",root/"fixtures",temp],"R87 COLLECTION: 0 errors / 405 checks")
+    for theme in ("deadwood","rust-county","sunny-shores"):
+        with zipfile.ZipFile(temp/(theme+".hannesworld")) as archive:
+            assert archive.testzip() is None
+            assert archive.read("pack-"+theme+".hannespack")== (root/"docs/examples/themes"/(theme.title()+".hannespack")).read_bytes()
+        with zipfile.ZipFile(temp/(theme+".zip")) as archive:
+            assert archive.testzip() is None
+            assert theme.title().replace("-"," ").encode() in archive.read("ASSET-PACK-NOTICES.txt")
+
+with tempfile.TemporaryDirectory(prefix="hannes-r86-themes-") as name:
+    temp=pathlib.Path(name)
+    script=root/"tests/themes_smoke.gd"
+    inputs=["--script",script,"--",root/"docs/examples/themes",root/"fixtures",temp]
+    run(inputs,"R86 THEMES: 0 errors / 85 checks")
+    standalone=temp/"standalone"
+    with zipfile.ZipFile(temp/"play.zip") as z:
+        assert z.testzip() is None
+        assert z.read("scripts/world_events.gd")== (root/"scripts/world_events.gd").read_bytes()
+        z.extractall(standalone)
+    run(["--script",script,"--","standalone"],"R86 THEMES: 0 errors / 4 checks",standalone)
+
+with tempfile.TemporaryDirectory(prefix="hannes-r85-events-ui-") as name:
+    temp=pathlib.Path(name)
+    run(["--script",root/"tests/events_ui_smoke.gd","--",root/"fixtures/studio-neutral-anchors.zip",temp],"R85 EVENTS UI: 0 errors / 22 checks")
+
+with tempfile.TemporaryDirectory(prefix="hannes-r84-devices-") as name:
+    temp=pathlib.Path(name)
+    script=root/"tests/devices_smoke.gd"
+    assert (root/"templates/event_devices.gd.txt").read_bytes()==(root/"scripts/event_devices.gd").read_bytes()
+    run(["--script",script,"--",root/"fixtures/studio-neutral-anchors.zip",temp],"R84 DEVICES: 0 errors / 191 checks")
+    for mode in ("horror","action","survival","exploration","ridge"):
+        standalone=temp/mode
+        with zipfile.ZipFile(temp/(mode+".zip")) as z:
+            assert z.testzip() is None
+            assert z.read("scripts/event_devices.gd")==(root/"scripts/event_devices.gd").read_bytes()
+            assert not {"scripts/object_placement.gd","scripts/event_editor.gd","scripts/event_zone_map.gd","scripts/terrain_map.gd"}.intersection(z.namelist())
+            z.extractall(standalone)
+        run(["--script",script,"--","standalone",mode],"R84 DEVICES: 0 errors / 19 checks",standalone)
+
+with tempfile.TemporaryDirectory(prefix="hannes-r83-zones-") as name:
+    temp=pathlib.Path(name)
+    script=root/"tests/event_zones_smoke.gd"
+    assert (root/"templates/world_events.gd.txt").read_bytes()==(root/"scripts/world_events.gd").read_bytes()
+    run(["--script",script,"--",root/"fixtures/studio-neutral-anchors.zip",temp],"R83 EVENT ZONES: 0 errors / 132 checks")
+    for mode in ("horror","action","survival","exploration","ridge"):
+        standalone=temp/mode
+        with zipfile.ZipFile(temp/(mode+".zip")) as z:
+            assert z.testzip() is None
+            assert z.read("scripts/world_events.gd")==(root/"scripts/world_events.gd").read_bytes()
+            assert not {"scripts/event_editor.gd","scripts/event_zone_map.gd","scripts/terrain_map.gd"}.intersection(z.namelist())
+            z.extractall(standalone)
+        run(["--script",script,"--","standalone",mode],"R83 EVENT ZONES: 0 errors / 10 checks",standalone)
+
+with tempfile.TemporaryDirectory(prefix="hannes-r82-events-") as name:
+    temp=pathlib.Path(name)
+    script=root/"tests/world_events_smoke.gd"
+    assert (root/"templates/world_events.gd.txt").read_bytes()==(root/"scripts/world_events.gd").read_bytes()
+    run(["--script",script,"--",root/"fixtures/studio-neutral-anchors.zip",temp],"R82 WORLD EVENTS: 0 errors / 115 checks")
+    for mode in ("horror","action","survival","exploration","ridge"):
+        standalone=temp/mode
+        with zipfile.ZipFile(temp/(mode+".zip")) as z:
+            assert z.testzip() is None
+            assert z.read("scripts/world_events.gd")==(root/"scripts/world_events.gd").read_bytes()
+            assert "scripts/event_editor.gd" not in z.namelist()
+            z.extractall(standalone)
+        run(["--script",script,"--","standalone",mode],"R82 WORLD EVENTS: 0 errors / 13 checks",standalone)
+
+with tempfile.TemporaryDirectory(prefix="hannes-r80-mission-tools-") as name:
+    temp=pathlib.Path(name)
+    script=root/"tests/mission_tools_smoke.gd"
+    run(["--script",script,"--",root/"fixtures/studio-neutral-anchors.zip",temp],"R80 MISSION TOOLS: 0 errors / 83 checks")
+
+with tempfile.TemporaryDirectory(prefix="hannes-r72-missions-") as name:
+    temp=pathlib.Path(name)
+    script=root/"tests/mission_designer_smoke.gd"
+    run(["--script",script,"--",root/"fixtures/studio-neutral-anchors.zip",temp],"R72 MISSION DESIGNER: 0 errors / 78 checks")
+    for kind,count in [("horror",10),("action",12),("survival",8),("exploration",7)]:
+        with zipfile.ZipFile(temp/(kind+".zip")) as z:
+            assert z.testzip() is None
+            assert "scripts/mission_designer.gd" not in z.namelist()
+            assert z.read("scripts/mission_sequence.gd")==(root/"scripts/mission_sequence.gd").read_bytes()
+            z.extractall(temp/kind)
+        run(["--script",script,"--","standalone",kind],f"R72 MISSION DESIGNER: 0 errors / {count} checks",temp/kind)
+
+with tempfile.TemporaryDirectory(prefix="hannes-r71-anchors-") as name:
+    temp=pathlib.Path(name)
+    script=root/"tests/gameplay_anchors_smoke.gd"
+    run(["--script",script,"--",root/"fixtures/studio-neutral-anchors.zip",temp],"R71 GAMEPLAY ANCHORS: 0 errors / 59 checks")
+    for kind,count in [("horror",6),("action",5),("survival",2),("exploration",3)]:
+        with zipfile.ZipFile(temp/(kind+".zip")) as z:
+            assert z.testzip() is None
+            assert "scripts/gameplay_anchor_panel.gd" not in z.namelist()
+            z.extractall(temp/kind)
+        run(["--script",script,"--","standalone",kind],f"R71 GAMEPLAY ANCHORS: 0 errors / {count} checks",temp/kind)
+
+with tempfile.TemporaryDirectory(prefix="hannes-r70-enemy-") as name:
+    temp=pathlib.Path(name)
+    script=root/"tests/enemy_audio_smoke.gd"
+    run(["--script",script,"--",root/"fixtures/studio-neutral-anchors.zip",root/"hannes_audio/events/pickup.wav",temp],"R70 ENEMY AUDIO: 0 errors / 30 checks")
+    with zipfile.ZipFile(temp/"mix.zip") as z:
+        assert z.read("scripts/event_audio.gd")== (root/"scripts/event_audio.gd").read_bytes()
+        z.extractall(temp/"standalone")
+    run(["--script",script,"--","standalone"],"R70 ENEMY AUDIO: 0 errors / 16 checks",temp/"standalone")
 
 # R38: per-world custom WAV replacements, draft rollback and embedded independent exports.
 with tempfile.TemporaryDirectory(prefix='hannes-r38-sounds-') as name:
@@ -468,6 +578,15 @@ with tempfile.TemporaryDirectory(prefix='hannes-r43-vegetation-area-') as name:
 print('R43 QUALITY GATE: 28 vegetation area checks and 3 independent portable checks.')
 
 
+with tempfile.TemporaryDirectory(prefix="hannes-r69-senses-") as name:
+    temp=pathlib.Path(name)
+    script=root/"tests/zombie_senses_smoke.gd"
+    run(["--script",script,"--",root/"fixtures/studio-neutral-anchors.zip",temp],"R69 SENSES: 0 errors / 33 checks")
+    with zipfile.ZipFile(temp/"tracking.zip") as z:
+        assert z.read("scripts/action_mode.gd")== (root/"scripts/action_mode.gd").read_bytes()
+        z.extractall(temp/"standalone")
+    run(["--script",script,"--","standalone"],"R69 EXPORTED SENSES: 0 errors / 24 checks",temp/"standalone")
+
 # R44: dynamic chase on a real enlarged 64-chunk world; independent exports.
 assert (root/'scripts/chase_navigation.gd').read_bytes()==(root/'templates/chase_navigation.gd.txt').read_bytes()
 with tempfile.TemporaryDirectory(prefix='hannes-r44-chase-') as name:
@@ -487,11 +606,12 @@ print('R44 QUALITY GATE: 41 chase checks and 24 independent chase checks.')
 # R46 fresh-world defaults and saved preference compatibility.
 run(["--script","tests/starter_world_smoke.gd","--",str(root/"fixtures")],"R46 STARTER WORLD: 21/21 passed")
 run(["--script","tests/map_size_navigation_smoke.gd","--",str(root/"fixtures/studio-neutral-anchors.zip")],"R58 MAP SIZE NAVIGATION: 34/34 passed")
-run(["--script","tests/simplified_assets_smoke.gd","--",str(root/"fixtures")],"R49 SIMPLIFIED ASSETS: 25/25 passed")
+run(["--script","tests/simplified_assets_smoke.gd","--",str(root/"fixtures")],"R78 SIMPLIFIED ASSETS: 36/36 passed")
 
-run(["--script","tests/terrain_shadows_smoke.gd","--",str(root/"fixtures/studio-neutral-anchors.zip")],"R50 SHADOW COVERAGE: 29/29 passed")
+run(["--script","tests/terrain_shadows_smoke.gd","--",str(root/"fixtures/studio-neutral-anchors.zip")],"R67 SHADOW COVERAGE: 42/42 passed")
 
-run(["--script","tests/game_modes_menu_smoke.gd","--",str(root/"fixtures/studio-controlled-vegetation.zip")],"R59 GAME MODES: 46/46 passed")
+run(["--script","tests/game_modes_menu_smoke.gd","--",str(root/"fixtures/studio-controlled-vegetation.zip")],"R79 GAME MODES: 81/81 passed")
+run(["--script","tests/game_mode_studio_layout.gd","--",str(root/"fixtures/studio-controlled-vegetation.zip")],"MODE STUDIO GEOMETRY: 0 errors")
 
 # R52: actual Studio per-chunk PBR archive, including legacy model limit.
 run(["--script","tests/chunk_textures_smoke.gd","--",str(root/"fixtures/studio-chunk-textures.zip")],"CHUNK TEXTURES: 0 errors")
@@ -508,4 +628,24 @@ run(["--script","tests/editor_actions_smoke.gd","--",str(root/"fixtures/studio-c
 run(["--script","tests/editor_guard_smoke.gd","--",str(root/"fixtures/studio-controlled-vegetation.zip")],"R56 EDITOR GUARD: 0 errors / 29 checks")
 
 # R57: pack actions, search, preview, discard and real-file round trip.
-run(["--script","tests/asset_workflow_smoke.gd","--",str(root/"fixtures")],"R57 ASSET WORKFLOW: 0 errors / 33 checks")
+run(["--script","tests/asset_workflow_smoke.gd","--",str(root/"fixtures")],"R68 ASSET WORKFLOW: 0 errors / 55 checks")
+
+with tempfile.TemporaryDirectory(prefix="hannes-r73-packs-") as name:
+    run(["--script","tests/pack_changes_smoke.gd","--",str(root/"fixtures"),name],"R73 PACK CHANGES: 0 errors / 28 checks")
+
+with tempfile.TemporaryDirectory(prefix="hannes-r74-ridge-") as name:
+    run(["--script","tests/ridge_smoke.gd","--",str(root/"fixtures/studio-neutral-anchors.zip"),name],"R74 SIGNAL RIDGE: 0 errors / 32 checks")
+    standalone=pathlib.Path(name)/"export"
+    with zipfile.ZipFile(pathlib.Path(name)/"ridge.zip") as archive:
+        archive.extractall(standalone)
+    run(["--script",str(root/"tests/ridge_smoke.gd"),"--","standalone"],"R74 SIGNAL RIDGE: 0 errors / 22 checks",standalone)
+
+with tempfile.TemporaryDirectory(prefix="hannes-r75-shuttle-") as name:
+    run(["--script","tests/shuttle_smoke.gd","--",str(root/"fixtures/studio-neutral-anchors.zip"),name],"R75 SHUTTLE: 0 errors / 46 checks")
+    standalone=pathlib.Path(name)/"export"
+    with zipfile.ZipFile(pathlib.Path(name)/"shuttle.zip") as archive:
+        archive.extractall(standalone)
+    run(["--script",str(root/"tests/shuttle_smoke.gd"),"--","standalone"],"R75 SHUTTLE: 0 errors / 18 checks",standalone)
+
+with tempfile.TemporaryDirectory(prefix="hannes-r89-preview-") as name:
+    run(["--script","tests/asset_preview_smoke.gd","--",root/"fixtures",root/"docs/examples/themes",name],"R89 ASSET PREVIEW: 0 errors / 25 checks")

@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix="hannes-r46-quality-") as name:
         ("starter_world_smoke", [fixtures], "R46 STARTER WORLD: 21/21 passed"),
         ("saved_world_smoke", [fixtures], "R45 SAVED WORLDS: 23/23 passed"),
         ("footsteps_smoke", [vegetation, anchors, "{out}"], "R36 FOOTSTEPS: 0 errors / 57 checks"),
-        ("navigation_smoke", [vegetation, anchors, fixtures/"studio-world.zip"], "R31 NAVIGATION: 0 errors / 45 checks"),
+        ("navigation_smoke", [vegetation, anchors, fixtures/"studio-world.zip"], "R77 NAVIGATION: 0 errors / 56 checks"),
         ("studio_layout_r31", [fixtures], "R31 STUDIO LAYOUT: 0 errors / 6 checks"),
         ("asset_packs_smoke", [fixtures, "{out}/pack.zip"], "ASSET PACKS SUMMARY 22/22 passed"),
         ("horror_mode_smoke", [vegetation, "{out}/horror.zip"], "HORROR MODE: 0 errors / 41 checks"),

@@ -5,12 +5,12 @@ const Rules=preload("res://scripts/game_rules.gd")
 const GroundPlanner=preload("res://scripts/horror_planner.gd")
 const ENEMY_LIMIT:=6
 var error:=""
+var planner:=GroundPlanner.new()
 
 func plan(world: Node3D,builder: RefCounted,settings: Dictionary={}) -> Dictionary:
 	settings=Rules.validated_mode("action",settings)
 	error=""
-	var planner:=GroundPlanner.new()
-	var graph:=planner.build_graph(world,builder)
+	var graph:=planner.build_graph(world,builder,settings)
 	if graph.is_empty():
 		error=planner.error
 		return {}
@@ -71,4 +71,8 @@ func plan(world: Node3D,builder: RefCounted,settings: Dictionary={}) -> Dictiona
 	if 6+int(settings.start_reserve)+ammo.size()*8<spawns.size()*int(settings.enemy_hits):
 		error="Not enough ammunition for these rules and reachable supplies. Increase reserve or reduce enemy count/hits in Game Modes."
 		return {}
-	return {"positions":positions,"edges":graph.edges,"enemies":spawns,"ammo":ammo,"health":health,"rules":settings,"navigation":planner.navigation_config()}
+	var result:={"positions":positions,"edges":graph.edges,"enemies":spawns,"ammo":ammo,"health":health,"rules":settings,"navigation":planner.navigation_config()}
+	if not planner.place_anchors("action",result):
+		error=planner.error
+		return {}
+	return result

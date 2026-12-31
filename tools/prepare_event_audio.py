@@ -1,6 +1,7 @@
-"""Trim the seven original Sound Foley recordings to short mono game one-shots.
+"""Trim the original Sound Foley recordings to short mono game one-shots.
 
-Usage: python tools/prepare_event_audio.py INPUT_DIR
+Usage: python tools/prepare_event_audio.py INPUT_DIR [--enemy]
+Add --enemy to prepare just the three R70 cues.
 INPUT_DIR contains a single original WAV in each named subdirectory.
 Private source recordings and continuation files are not included.
 """
@@ -21,9 +22,14 @@ WINDOWS={
     'failure':(.23,.58,.30),
     'zombie':(.05,1.75,.34),
 }
+ENEMY_WINDOWS={
+    'zombie_step':(.085,.56,.34),
+    'zombie_alert':(.115,1.235,.37),
+    'zombie_swing':(.035,.485,.41),
+}
 RATE=24000
-def prepare(source,root):
-    for name,(start,end,cap) in WINDOWS.items():
+def prepare(source,root,windows=WINDOWS):
+    for name,(start,end,cap) in windows.items():
         paths=list((source/name).glob('*.wav'))
         assert len(paths)==1,name
         with wave.open(str(paths[0]),'rb') as f:
@@ -42,4 +48,4 @@ def prepare(source,root):
             f.setnchannels(1);f.setsampwidth(2);f.setframerate(RATE);f.writeframes(quantized.tobytes())
         print(name,len(pcm)/RATE,round(float(np.max(np.abs(pcm))),3),round(float(np.sqrt(np.mean(pcm**2))),4))
 if __name__=='__main__':
-    prepare(Path(sys.argv[1]),Path(__file__).resolve().parents[1]/'hannes_audio/events')
+    prepare(Path(sys.argv[1]),Path(__file__).resolve().parents[1]/'hannes_audio/events', ENEMY_WINDOWS if '--enemy' in sys.argv else WINDOWS)

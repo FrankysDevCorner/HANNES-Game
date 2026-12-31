@@ -4,9 +4,9 @@ const Packs=preload("res://scripts/asset_packs.gd")
 const CustomModel=preload("res://scripts/custom_model.gd")
 const Vegetation=preload("res://scripts/vegetation_config.gd")
 const MAX_ENCODED:=8*1024*1024*4/3
-const CATEGORIES: Array[String]=["Props","Trees","Conifers","Dead trees","Palms","Grass","Rocks","Bushes","Flowering bushes","Plants","Flowers"]
+const CATEGORIES:=Packs.CATEGORIES
 var pack_manager: RefCounted
-var manifest: Dictionary={"format":"hannes-asset-pack","version":1,"id":"","name":"","author":"","license":"","notice":"","models":[],"replacements":{},"vegetation":{},"roles":{}}
+var manifest: Dictionary={"format":"hannes-asset-pack","version":3,"design":"ember-vale","style":"","id":"","name":"","author":"","license":"","notice":"","models":[],"replacements":{},"vegetation":{},"roles":{}}
 var previews: Dictionary={}
 var error:=""
 var dirty:=false
@@ -23,7 +23,9 @@ static func slugify(value: String) -> String:
 	return name if not name.is_empty() else "model"
 
 func metadata(key: String,value: String) -> void:
-	if key in ["name","id","author","license","notice"] and manifest[key]!=value:
+	if key=="style" and manifest.version<2: return
+	if key=="design" and (manifest.version<3 or value not in Packs.DESIGNS): return
+	if key in ["name","id","author","license","notice","style","design"] and manifest.get(key,"")!=value:
 		manifest[key]=value
 		dirty=true
 
@@ -36,24 +38,58 @@ func reject(message: String) -> String:
 	error=message
 	return ""
 
-func add_model(filename: String,bytes: PackedByteArray) -> String:
+# Start from portable data, never from the runtime's resolved pack.* IDs.
+func reopen(bytes:PackedByteArray)->bool:
+	if not pack_manager.validate_bytes(bytes):
+		error=pack_manager.error
+		return false
+	var source:Dictionary=JSON.parse_string(bytes.get_string_from_utf8())
+	var loaded:={}
+	for m in source.get("models",[]):
+		m.merge({"size_m":1.0,"size_axis":"longest","collision":"none"})
+		var reader:=CustomModel.new()
+		var raw:=Marshalls.base64_to_raw(m.glb)
+		var data:=reader.prepare("model-"+m.glb.sha256_text(),raw)
+		if data.is_empty():
+			error=reader.error
+			return false
+		loaded[m.id]=data
+	source.merge({"models":[],"replacements":{},"vegetation":{},"roles":{}})
+	previews=loaded
+	manifest=source
+	dirty=false
+	return true
+
+func add_model(filename: String,bytes: PackedByteArray,replace_id:="") -> String:
 	error=""
-	if manifest.models.size()>=Packs.MAX_MODELS: return reject("Maximum 16 models per pack.")
+	var replacing:=not replace_id.is_empty()
+	if replacing and model(replace_id).is_empty(): return reject("Choose a model to replace.")
+	if not replacing and manifest.models.size()>=Packs.model_limit(manifest.version): return reject("Maximum %d models in this pack."%Packs.model_limit(manifest.version))
 	if not filename.to_lower().ends_with(".glb") or bytes.is_empty() or bytes.size()>CustomModel.MAX_BYTES: return reject("Choose a self-contained GLB (maximum 4 MiB).")
 	var encoded:=Marshalls.raw_to_base64(bytes)
 	var length:=encoded.length()
 	for m in manifest.models:
-		length+=m.glb.length()
+		if m.id!=replace_id: length+=m.glb.length()
 	if length>MAX_ENCODED: return reject("Pack model data exceeds the 8 MiB authoring budget.")
 	var validator:=CustomModel.new()
 	var template:=validator.prepare("model-"+encoded.sha256_text(),bytes)
 	if template.is_empty(): return reject(validator.error)
 	var pixels:=int(template.pixels)
 	var triangles:=int(template.triangles)
-	for t in previews.values():
+	for key in previews:
+		if key==replace_id: continue
+		var t:Dictionary=previews[key]
 		pixels+=int(t.pixels)
 		triangles+=int(t.triangles)
 	if pixels>Packs.MAX_PIXELS or triangles>200000: return reject("Pack geometry or texture budget exceeded.")
+	if replacing:
+		var old:=model(replace_id)
+		if Packs.fit_model(template,old.size_axis,old.size_m).is_empty():
+			return reject("Replacement cannot be fitted on the chosen axis.")
+		old.glb=encoded
+		previews[replace_id]=template
+		dirty=true
+		return replace_id
 	var name:=filename.get_file().get_basename().replace("_"," ").left(60)
 	if name.strip_edges().is_empty(): name="Model"
 	var base:=slugify(name)
@@ -120,7 +156,7 @@ func compatible(group: String,slot: String,target: String) -> bool:
 			var base: Dictionary=pack_manager.catalog.entry(slot)
 			return (slot=="crate" or (not base.is_empty() and not slot.begins_with("pack."))) and (base.get("role")=="actor")== (r.role=="actor")
 		"vegetation":
-			return slot in Vegetation.CATEGORIES and r.role=="vegetation" and pack_manager.family(slot)==pack_manager.family(r.category)
+			return slot in Vegetation.CATEGORIES and Packs.scatter_model(r) and pack_manager.accepts_pool(manifest.version,slot,r.category)
 		"roles":
 			return Packs.ROLES.has(slot) and (r.role=="actor" if slot=="threat" else r.role=="prop")
 	return false
@@ -133,7 +169,7 @@ func assignment(group: String,slot: String) -> Array:
 
 func assign(group: String,slot: String,targets: Array) -> bool:
 	error=""
-	if not group in ["replacements","vegetation","roles"] or targets.size()>(16 if group=="vegetation" else 1):
+	if not group in ["replacements","vegetation","roles"] or targets.size()>(Packs.POOL_LIMIT if group=="vegetation" else 1):
 		error="Invalid mapping or too many selected assets."
 		return false
 	var seen:={}
@@ -163,7 +199,7 @@ func auto_pools() -> int:
 		if m.category=="Props": continue
 		var ids:=assignment("vegetation",m.category)
 		var ref: String="local:"+m.id
-		if not ref in ids and ids.size()<16:
+		if not ref in ids and ids.size()<Packs.POOL_LIMIT:
 			ids.append(ref)
 			assign("vegetation",m.category,ids)
 			added+=1

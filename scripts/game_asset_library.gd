@@ -50,8 +50,10 @@ func copy_material(source: Material) -> Material:
 	material_cache["source_%s"%key]=source
 	return result
 
-func prepare(id: String) -> Dictionary:
-	if templates.has(id): return templates[id]
+func prepare(id: String, pack: String="default") -> Dictionary:
+	var design:=packs.design(pack)
+	var key:=id+"@"+design if id.begins_with("characters.") else id
+	if templates.has(key): return templates[key]
 	var row := catalog.entry(id)
 	if row.is_empty(): return {}
 	var instance := catalog.instantiate(id)
@@ -62,7 +64,11 @@ func prepare(id: String) -> Dictionary:
 	if row.role=="actor":
 		# The Godot editor's imported skin references cannot be exported to an
 		# isolated project. The bundled original GLB contains only data.
-		var path := "res://hannes_assets/runtime/ZombieSmooth.bin" if id=="characters.zombie_smooth" else "res://hannes_assets/runtime/Zombie.bin"
+		if design not in packs.DESIGNS:
+			instance.free()
+			return {}
+		var prefix:="" if design=="ember-vale" else design+"-"
+		var path:="res://hannes_assets/runtime/"+prefix+("Ranger.bin" if id=="characters.zombie_smooth" else "Wanderer.bin")
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
 		state.handle_binary_image_mode=GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
@@ -93,9 +99,11 @@ func prepare(id: String) -> Dictionary:
 			wrapper.free()
 			instance.free()
 			return {}
-		wrapper.free()
 		result["actor"]=packed
-		result["triangles"]=2116
+		var body_mesh:MeshInstance3D=actor.find_children("*","MeshInstance3D",true,false)[0]
+		result["triangles"]=int(body_mesh.mesh.get_faces().size()/3)
+		result["design"]=design
+		wrapper.free()
 		result["meshes"]=1
 	else:
 		var records: Array[Dictionary] = []
@@ -126,13 +134,20 @@ func prepare(id: String) -> Dictionary:
 	instance.free()
 	if result.meshes==0 or result.triangles<=0:
 		return {}
-	templates[id]=result
+	templates[key]=result
 	return result
 
 static func own_descendants(root: Node, owner_node: Node) -> void:
 	for child in root.get_children():
 		child.owner=owner_node
 		own_descendants(child,owner_node)
+
+func vegetation_ids(category:String,pack:String)->Array:
+	var ids:Array=packs.pool(category,pack).duplicate()
+	if ids.is_empty():
+		for row in catalog.entries():
+			if row.category==category and row.id.begins_with("nature.") and row.role!="actor": ids.append(row.id)
+	return ids
 
 func prepare_world(source: Dictionary, choices: Dictionary, profile := PROFILE_DEFAULT, transforms := {}, vegetation_mix := {}, render_settings := {}, pack := "default", world_scale := 1.0, height_scale := 1.0) -> Dictionary:
 	error=""
@@ -146,6 +161,7 @@ func prepare_world(source: Dictionary, choices: Dictionary, profile := PROFILE_D
 	if VegetationConfig.validated(source,vegetation_mix)!=vegetation_mix:
 		error="Invalid vegetation category recipe."
 		return {}
+	data["game_design"]=packs.design(pack)
 	data["game_render_settings"]=RenderConfig.validated(render_settings)
 	data["game_world_scale"]=world_scale
 	data["game_height_scale"]=height_scale
@@ -166,7 +182,7 @@ func prepare_world(source: Dictionary, choices: Dictionary, profile := PROFILE_D
 				return {}
 			id=packs.anchor(id,pack)
 			if id!=DEFAULT:
-				var template := prepare(id)
+				var template := prepare(id,pack)
 				if template.is_empty():
 					error="Could not load catalog asset: "+id
 					return {}
@@ -202,10 +218,7 @@ func prepare_world(source: Dictionary, choices: Dictionary, profile := PROFILE_D
 				if int(recipe.densities[category])>0: enabled=true
 			if not enabled: continue
 			var pool: Array[Dictionary] = []
-			var ids: Array=packs.pool(category,pack).duplicate()
-			if ids.is_empty():
-				for row in catalog.entries():
-					if row.category==category and row.id.begins_with("nature.") and row.role!="actor": ids.append(row.id)
+			var ids:=vegetation_ids(category,pack)
 			for id in ids:
 				var model := prepare(id)
 				if model.is_empty():

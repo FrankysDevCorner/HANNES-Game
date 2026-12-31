@@ -52,7 +52,7 @@ func run() -> void:
 	var Library=load("res://scripts/sound_library.gd")
 	var Mixer=load("res://scripts/audio_mixer.gd")
 	var slot_list:Array=Library.slots()
-	check(slot_list.size()==26 and slot_list.all(func(id):return Mixer.sample_for_slot(id)!=null),"26 slots all have existing defaults")
+	check(slot_list.size()==29 and slot_list.all(func(id):return Mixer.sample_for_slot(id)!=null),"29 slots all have existing defaults")
 	var mono:PackedByteArray=Library.wave_bytes(sample(2000),24000,1)
 	var stereo:PackedByteArray=Library.wave_bytes(sample(2000,2),24000,2)
 	var parsed:Dictionary=Library.parse("wind","wind.WAV",mono)
@@ -81,7 +81,10 @@ func run() -> void:
 	var app=load("res://main.tscn").instantiate()
 	root.add_child(app)
 	await settle()
-	app.audio_store.path="user://r38-test.cfg"
+	# Native and packaged runs may share Godot's user directory. Keep this
+	# test's persistent WAVs and manifest inside its private output folder.
+	var test_path:=args[2].path_join("audio-%d-%d.cfg"%[OS.get_process_id(),Time.get_ticks_usec()])
+	app.audio_store.path=test_path
 	check(await app.import_studio_world(world_bytes),"actual Studio world")
 	var key:String=app.rules_key
 	var original:PackedScene=app.snapshot
@@ -95,7 +98,7 @@ func run() -> void:
 	panel.sound_button.pressed.emit()
 	await settle()
 	var dialog=panel.sound_dialog
-	check(panel.sound_dialog_visible() and dialog.slots.size()==26 and dialog.size.x<=root.size.x and dialog.size.y<=root.size.y and dialog.position.y>=0 and dialog.position.y+dialog.size.y<=root.size.y and not app.current_world.has_node("Ambience"),"modal fits viewport and isolates audition")
+	check(panel.sound_dialog_visible() and dialog.slots.size()==29 and dialog.size.x<=root.size.x and dialog.size.y<=root.size.y and dialog.position.y>=0 and dialog.position.y+dialog.size.y<=root.size.y and not app.current_world.has_node("Ambience"),"modal fits viewport and isolates audition")
 	check(dialog.import_bytes("wind","wind.wav",mono) and panel.sound_draft.has("wind") and app.sound_records.is_empty(),"staged import only")
 	check(not dialog.import_bytes("wind","broken.wav",PackedByteArray()) and dialog.records.wind.hash==parsed.hash,"failed import preserves draft")
 	dialog.picker.select(dialog.slots.find("wind"))
@@ -170,6 +173,9 @@ func run() -> void:
 	check(app.sound_records.size()==2 and not FileAccess.file_exists(cache) and app.audio_store.read_sound_manifest(key).size()==2,"restore default prunes unused internal copy")
 	app.queue_free()
 	await settle()
+	Library.prune(test_path,ConfigFile.new())
+	DirAccess.remove_absolute(Library.directory(test_path))
+	DirAccess.remove_absolute(test_path)
 	await create_timer(.25).timeout
 	print("R38 SOUND LIBRARY: ",errors," errors / ",checks," checks")
 	quit(errors)

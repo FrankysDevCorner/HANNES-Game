@@ -73,8 +73,7 @@ func instantiate(id: String) -> Node3D:
 	var nature: bool=row.id.begins_with("nature.")
 	var bounds := mesh_bounds(wrapper,nature)
 	if row.has("idle_bounds"):
-		# The original zombie bind mesh lies rotated relative to its animated pose.
-		# Use measured CPU-skinned bounds at ZombieIdle t=0, not the bind AABB.
+		# The generator records neutral bounds before animating the skeleton.
 		var a: Array = row.idle_bounds
 		bounds=AABB(Vector3(a[0],a[1],a[2]),Vector3(a[3],a[4],a[5]))
 	var longest := maxf(bounds.size.x,maxf(bounds.size.y,bounds.size.z))
@@ -137,3 +136,8 @@ static func animation_player(root: Node) -> AnimationPlayer:
 		if found != null:
 			return found
 	return null
+
+func copy_external_except(destination:RefCounted,pack_id:String)->void:
+	for id in _external:
+		if _by_id[id].pack!=pack_id:
+			destination.register_external(_by_id[id],_external[id])

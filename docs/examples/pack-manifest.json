@@ -1,6 +1,8 @@
 {
   "format": "hannes-asset-pack",
-  "version": 1,
+  "version": 3,
+  "design": "ember-vale",
+  "style": "Woodland outpost, moss and ochre",
   "id": "my-theme",
   "name": "My Theme",
   "author": "Your name",

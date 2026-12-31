@@ -38,7 +38,7 @@ func validate(world: Node3D) -> void:
 			var p:=skeleton.get_bone_pose_rotation(0)
 			ap.seek(.8,true)
 			check(not p.is_equal_approx(skeleton.get_bone_pose_rotation(0)) or ap.current_animation_position>.5,"idle playback")
-	check(world.get_meta("bundled_assets",false),"third-party asset metadata")
+	check(world.get_meta("bundled_assets",false),"built-in asset metadata")
 func run() -> void:
 	var args:=OS.get_cmdline_user_args()
 	if args.size()==1 and args[0]=="standalone":

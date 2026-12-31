@@ -18,10 +18,11 @@ static func populate(builder: RefCounted, g: Node3D, width: float, length: float
 			concrete(builder,g,width,length)
 		_:
 			steel(builder,g,width,length)
+	preload("res://scripts/world_design.gd").bridge(builder,g,width,length,style)
 
 static func timber(builder: RefCounted, g: Node3D, width: float, length: float) -> void:
-	var wood: Material = builder.material(Color("#88684b"))
-	var rail: Material = builder.material(Color("#544633"))
+	var wood: Material = builder.material(builder.world.get_meta("design_colors")[0])
+	var rail: Material = builder.material(builder.world.get_meta("design_colors")[1])
 	builder.box(g,"Deck",Vector3(width,.24,length),Vector3(0,-.12,0),wood)
 	for s in [-1,1]:
 		var x := float(s)*(width*.5-.09)
@@ -32,9 +33,9 @@ static func timber(builder: RefCounted, g: Node3D, width: float, length: float) 
 		builder.box(g,"UnderBeam",Vector3(.18,.28,length),Vector3(x,-.38,0),rail)
 
 static func concrete(builder: RefCounted, g: Node3D, width: float, length: float) -> void:
-	var slab: Material = builder.material(Color("#92958e"))
-	var parapet: Material = builder.material(Color("#c0c2b9"))
-	var cap: Material = builder.material(Color("#626e70"))
+	var slab: Material = builder.material(builder.world.get_meta("design_colors")[4])
+	var parapet: Material = builder.material(builder.world.get_meta("design_colors")[0])
+	var cap: Material = builder.material(builder.world.get_meta("design_colors")[1])
 	builder.box(g,"Deck",Vector3(width,.40,length),Vector3(0,-.20,0),slab)
 	for s in [-1,1]:
 		var x := float(s)*(width*.5-.12)
@@ -43,9 +44,9 @@ static func concrete(builder: RefCounted, g: Node3D, width: float, length: float
 		builder.box(g,"Girder",Vector3(.26,.38,length),Vector3(x,-.59,0),slab)
 
 static func steel(builder: RefCounted, g: Node3D, width: float, length: float) -> void:
-	var deck: Material = builder.material(Color("#666d70"))
-	var frame: Material = builder.material(Color("#4b6168"))
-	var rail: Material = builder.material(Color("#849398"))
+	var deck: Material = builder.material(builder.world.get_meta("design_colors")[4])
+	var frame: Material = builder.material(builder.world.get_meta("design_colors")[2])
+	var rail: Material = builder.material(builder.world.get_meta("design_colors")[1])
 	builder.box(g,"Deck",Vector3(width,.30,length),Vector3(0,-.15,0),deck)
 	var panels := maxi(2,ceili(length/5.0))
 	for s in [-1,1]:

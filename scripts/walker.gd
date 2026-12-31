@@ -9,6 +9,7 @@ var terrain_reset_floor:=INF
 var fps_hud: CanvasLayer
 var fps_label: Label
 var fps_elapsed := 0.0
+var web_capture_origin:=Vector2.ZERO
 var enabled := true:
 	set(value):
 		enabled = value
@@ -54,6 +55,8 @@ func update_fps() -> void:
 	fps_label.text = "%d FPS" % Engine.get_frames_per_second()
 
 func _process(delta: float) -> void:
+	if OS.has_feature("web") and Input.mouse_mode!=Input.MOUSE_MODE_CAPTURED:
+		web_capture_origin=get_viewport().get_mouse_position()
 	if not enabled or not is_instance_valid(fps_label):
 		return
 	fps_elapsed += delta
@@ -65,6 +68,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not enabled:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if OS.has_feature("web") and Input.mouse_mode!=Input.MOUSE_MODE_CAPTURED:
+			web_capture_origin=event.position
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
@@ -72,6 +77,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_R:
 			reset_player()
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		# Chromium can emit a synthetic jump to (0,0) on pointer lock.
+		# Only filter that exact initial delta. Normal turns stay untouched.
+		if web_capture_origin!=Vector2.ZERO and event.relative!=Vector2.ZERO:
+			var warp:bool=web_capture_origin.length()>8 and (event.relative+web_capture_origin).length()<2
+			web_capture_origin=Vector2.ZERO
+			if warp: return
 		rotation.y -= event.relative.x * MOUSE_SENSITIVITY
 		eyes.rotation.x = clampf(eyes.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
 

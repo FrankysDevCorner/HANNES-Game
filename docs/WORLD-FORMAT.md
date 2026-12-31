@@ -253,6 +253,32 @@ Version 1 ZIP with only `settings.json`, `world.zip`, `pack-<id>.hannespack`, an
 
 Maximum 200 MiB for saved world transport and total ZIP expanded data; original world uses its existing 128 MiB transport/import and nested limits; settings up to 1 MiB, packs and WAVs retain their original per-file/aggregate limits. Empty, unknown, duplicate and oversized entries, unknown schema versions, bad hashes, malformed configuration and unsupported source archives fail closed. No archive paths are extracted, no scripts/resources loaded from saved files. Numeric settings are restored through existing validators, with integer normalization where JSON lacks integer types. Colors travel as numeric RGBA values. Embedded packs are loaded in a new in-memory catalog; same-ID embedded content wins over local content for that loaded world. Local caches do not override the archive and per-world cache writes after loading use a separate identity. Loading into a running game is transactional up to world construction; if a valid saved mission cannot be planned, the new world opens in Free Play with an explicit placement warning. The current Studio graph is never modified. Missing local sound replacements must be resolved (apply Audio) before saving.
 
+### Signal Ridge settings
+
+R74 adds mode 5 with the `ridge` rules profile. Older four-profile worlds gain defaults on load. The first four mode IDs keep their meanings. Mode 5 requires an explicit profile. Worlds using the optional shuttle require R75 or later. Each station requires one `power:uplinks_N` step in custom sequences. The anchors use `veins_N`, `uplinks_N` and `drones_N` with indices starting at one. Cells, suit damage and patrol progress reset on load.
+
+R75 accepts optional `rules.ridge.rescue_seconds` values of 5, 10, 15, 20 or 30. Omit the field for the original ending. When enabled, `rules.ridge.anchors.extraction` may hold a normalized pickup position. The planner uses the player start when no pin is present. The pickup follows the configured sequence and leaves its step budget unchanged. The countdown resets on reload.
+
 ### Survival Horror settings
 
 The optional keys in `rules.horror` are `require_fuse`, `link_antenna`, `antenna_first`, `hold_seconds` and `finish_at_relay`. Store enabled flags as true and omit defaults. The order flag applies only when both tasks are enabled. Store a timed transmission as 10, 20 or 30 seconds. Missing keys retain the classic relay and extraction route. The runtime regenerates the connected placement graph on open.
+
+## R82 World Events
+
+An optional `events` array inside each mode profile contains 1–8 records. Each original R82 record has exactly four fields. The `trigger` is `time`, `near` or `action`. Integer `value` is elapsed active seconds (1–600), metres (1–50), or zero for an action. The `effect` is `mist`, `outage`, `quiet`, `power`, `restore` or `notice`. Single-line `text` has up to 64 characters and must contain visible text for `notice`. The loader checks this data against the fixed vocabulary. No script paths or code are accepted as effects. Older worlds without events keep their existing behaviour. Use R82 or later to open worlds containing events.
+
+## R83 Map zones
+
+The additional trigger values `enter` and `exit` require exactly one more field, `center`. It holds two finite terrain coordinates [u, v] from 0 to 1 along X and Z. Integer `value` is the horizontal radius in metres, from 1 to 100. At generation time, the mission captures the current terrain width and depth as `zone_extent`. Every playthrough computes the zone centers from this span. A point on the circumference counts as inside. The exit rule requires an inside sample first. An editor copy creates two independent records. The loader rejects extra fields on the original R82 triggers. Use R83 or later for worlds with zones.
+
+## R84 Interactive objects
+
+One pair uses one event slot. Its six fields are `trigger` (generator or switch), `effect` (gate or lamp), `source` and `target` (distinct normalized [u, v] terrain points), `angle` (0 through 315 degrees in steps of 45) and an empty `text`. The loader validates these fields and the mission planner resolves both positions on the terrain. When resizing terrain, points track the terrain and object sizes stay in metres. The mission stores the resolved positions for independent Godot export. The player can activate a pair once per run within 2.5 metres with a clear line of sight. A new playthrough resets all pairs. Worlds with interactive objects require R84 or later.
+
+## R86 Event fog
+
+A time, action, proximity or zone rule with effect `mist` may include `"fog":{"density":24,"seconds":6}`. The only valid keys are density (integer 1–100, converted to Godot density by multiplying by 0.001) and seconds (integer 1–30). The clock advances during active simulation. Without this field, retain the original two-second transition to the larger of 0.085 and the initial density multiplied by 1.35. Presets are editor shortcuts. The saved rule holds the values. The object is invalid on other effects. Saved worlds containing this field or embedded v2 packs require R86 or later.
+
+## R88 themes
+
+Saved worlds with embedded version 3 asset packs require Game R88 or later. The outer world format is unchanged. The pack chooses a built-in world design. Standalone exports include the generated geometry, selected actors and device palette. See [Asset packs](ASSET-PACKS.md).

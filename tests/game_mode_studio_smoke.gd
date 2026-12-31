@@ -4,7 +4,7 @@ extends SceneTree
 var failures:=0
 var checks:=0
 const IDS:=["horror","action","survival","exploration"]
-const CUSTOM:={"horror":{"start_charge":15.0,"pickup_charge":12.0,"battery_count":2,"enemy_speed":2.2,"relay_distance":25.0},"action":{"enemy_limit":4,"enemy_hits":3,"enemy_speed":3.0,"player_health":140,"attack_damage":20,"start_reserve":18},"survival":{"duration":180.0,"food_drain":1.4,"water_drain":1.75,"wood_required":5},"exploration":{"station_count":6,"survey_spread":1.2,"guidance":false}}
+const CUSTOM:={"horror":{"start_charge":15.0,"pickup_charge":12.0,"battery_count":2,"enemy_speed":2.2,"relay_distance":25.0},"action":{"enemy_limit":4,"enemy_hits":3,"enemy_speed":3.0,"player_health":140,"attack_damage":20,"start_reserve":18},"survival":{"duration":180.0,"food_drain":1.4,"water_drain":1.75,"wood_required":5},"exploration":{"station_count":6,"survey_spread":1.2,"guidance":false},"ridge":{"uplink_count":3,"drone_count":2,"charge_cost":1,"emp_seconds":7,"drone_speed":2.5}}
 func _initialize() -> void: call_deferred("run")
 func check(ok: bool,label: String) -> void:
 	checks+=1
@@ -111,7 +111,7 @@ func run() -> void:
 		return
 	var Rules=load("res://scripts/game_rules.gd")
 	var defaults: Dictionary=Rules.defaults()
-	check(defaults.size()==4 and defaults.horror.start_charge==25.0 and defaults.action.enemy_limit==6 and defaults.survival.duration==120.0 and defaults.exploration.station_count==4,"all previous mode defaults retained")
+	check(defaults.size()==5 and defaults.horror.start_charge==25.0 and defaults.action.enemy_limit==6 and defaults.survival.duration==120.0 and defaults.exploration.station_count==4,"all previous mode defaults retained")
 	var malformed:={"horror":{"start_charge":NAN,"battery_count":2.5,"enemy_speed":INF,"unknown":7},"action":{"enemy_limit":200,"player_health":true},"survival":{"duration":-20},"exploration":{"guidance":1},"unknown":{}}
 	check(Rules.validated(malformed)==defaults,"unknown, nonfinite, invalid types, fractions and out-of-range values default safely")
 	check(Rules.validated(CUSTOM)==CUSTOM,"valid custom profile round trip")
@@ -142,7 +142,7 @@ func run() -> void:
 	await process_frame
 	await process_frame
 	var panel: Control=app.rules_panel
-	check(is_instance_valid(panel) and panel.tabs.get_tab_count()==4 and not app.rules_button.visible and not world.get_node("Player").enabled,"modal shows four rule tabs and locks movement")
+	check(is_instance_valid(panel) and panel.tabs.get_tab_count()==5 and not app.rules_button.visible and not world.get_node("Player").enabled,"modal shows five rule tabs and locks movement")
 	check(root.get_visible_rect().encloses(panel.get_global_rect()),"studio panel fits viewport")
 	var fields:=0
 	for mode in IDS:

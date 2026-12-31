@@ -2,7 +2,7 @@ extends SceneTree
 # Native and Web-PCK integration checks; copied unchanged to exported projects.
 var errors:=0
 var checks:=0
-const IDS:=["landing","shot","reload","pickup","objective","failure","zombie"]
+const IDS:=["landing","shot","reload","pickup","objective","failure","zombie","zombie_step","zombie_alert","zombie_swing"]
 const MODES:=["experiment","horror","action","survival","exploration"]
 func _initialize() -> void: call_deferred("run")
 func check(ok:bool,label:String) -> void:
@@ -103,7 +103,7 @@ func run() -> void:
 	check(Profiles.validated({"events":100,"enemies":42}).events==100 and Profiles.validated({"events":100,"enemies":42}).enemies==42,"bounded integral values")
 	check(Profiles.preset("Silence").events==0 and Profiles.preset("Silence").enemies==0 and Profiles.preset("Woodland").events==60 and Profiles.preset("Woodland").enemies==50,"silent and enabled presets")
 	var bank:Dictionary=Mixer.event_bank()
-	check(valid_bank(bank) and Mixer.event_bank()==bank,"seven cached PCM clips")
+	check(valid_bank(bank) and Mixer.event_bank()==bank,"ten cached PCM clips")
 	var hashes:Dictionary={}
 	for id in bank:
 		var clip:AudioStreamWAV=bank[id]
@@ -111,7 +111,7 @@ func run() -> void:
 		for i in range(0,clip.data.size(),2): peak=maxi(peak,absi(clip.data.decode_s16(i)))
 		hashes[clip.data.hex_encode().sha256_text()]=true
 		check(peak>1500 and peak<15000 and clip.data.decode_u16(0)==0 and clip.data.decode_u16(clip.data.size()-2)==0,"faded peak-bounded "+id)
-	check(hashes.size()==7,"all event samples differ")
+	check(hashes.size()==10,"all event samples differ")
 	var bytes:=FileAccess.get_file_as_bytes(args[0])
 	check(await app.import_studio_world(bytes),"actual Studio GLB world")
 	var world:Node3D=app.current_world

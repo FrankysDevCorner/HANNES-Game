@@ -1,11 +1,17 @@
 extends Node3D
 ## Portable fictional zombie encounter. Runtime state and UI are regenerated
 ## from a deterministic mission and embedded meshes in independent projects.
+var world_events:RefCounted
+var sequence:RefCounted
 @export var mission: Dictionary={}
 @export var enemy_scene: PackedScene
 @export var weapon_mesh: ArrayMesh
 @export var ammo_mesh: ArrayMesh
 @export var health_mesh: ArrayMesh
+const SIGHT_RANGE:=22.0
+const WINDUP:=.5
+var senses:=false
+var step_timer:=0.0
 const MAGAZINE:=6
 const START_RESERVE:=6
 const MAX_RESERVE:=24
@@ -67,6 +73,7 @@ func _ready() -> void:
 	if mission.is_empty() or enemy_scene==null or weapon_mesh==null or ammo_mesh==null or health_mesh==null: return
 	if mission.get("positions",PackedVector3Array()).is_empty() or mission.get("enemies",PackedInt32Array()).is_empty(): return
 	var rules: Dictionary=mission.get("rules",{})
+	senses=rules.get("senses",false)==true
 	health_limit=clampi(int(rules.get("player_health",MAX_HEALTH)),50,150)
 	initial_reserve=clampi(int(rules.get("start_reserve",START_RESERVE)),0,24)
 	enemy_hitpoints=clampi(int(rules.get("enemy_hits",ENEMY_HEALTH)),1,3)
@@ -81,7 +88,13 @@ func _ready() -> void:
 	for i in mission.enemies: create_enemy(i)
 	for i in mission.ammo: create_pickup(i,"ammo",ammo_mesh,Color("#6ecbea"))
 	for i in mission.health: create_pickup(i,"health",health_mesh,Color("#8de3aa"))
+	if mission.has("objectives"):
+		sequence=load("res://scripts/mission_sequence.gd").new()
+		sequence.setup(self,mission)
 	create_hud()
+	if mission.get("rules",{}).has("events"):
+		world_events=load("res://scripts/world_events.gd").new()
+		world_events.setup(self,"action")
 	ready_ok=true
 	restart()
 
@@ -264,7 +277,10 @@ func reset_navigation()->void:
 
 func restart() -> void:
 	if not ready_ok: return
+	if world_events!=null: world_events.restart()
+	if sequence!=null: sequence.restart()
 	if navigation.request!=navigation.INVALID:reset_navigation()
+	step_timer=0.0
 	health=health_limit
 	loaded=MAGAZINE
 	reserve=initial_reserve
@@ -295,12 +311,14 @@ func restart() -> void:
 		state.path=PackedVector3Array()
 		state.cursor=0
 		state.goal=-1
+		if senses: reset_senses(state)
 		set_animation(state,false)
 	for supply in supplies: supply.node.show()
 	result_label.text=""
 	update_hud()
 
 func stop() -> void:
+	if world_events!=null: world_events.restore()
 	if not ready_ok: return
 	ready_ok=false
 	shot_requested=false
@@ -312,6 +330,9 @@ func stop() -> void:
 	player.reset_player()
 
 func _input(event: InputEvent) -> void:
+	if ready_ok and world_events!=null and outcome=="playing" and world_events.try_device(event):
+		get_viewport().set_input_as_handled()
+		return
 	if not ready_ok: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode==KEY_T:
@@ -351,6 +372,7 @@ func shoot() -> bool:
 		return false
 	loaded-=1
 	player.play_game_event("shot")
+	if senses: make_noise(player.global_position-Vector3.UP,38.0)
 	cooldown=SHOT_INTERVAL
 	recoil=.09
 	var origin:=eyes.global_position
@@ -363,6 +385,7 @@ func shoot() -> bool:
 		if collider is Area3D and collider.has_meta("action_enemy"):
 			var index:=int(collider.get_meta("action_enemy"))
 			if index>=0 and index<enemies.size() and int(enemies[index].hp)>0:
+				if senses: notice(enemies[index],player.global_position-Vector3.UP,false)
 				damage_enemy(index)
 	update_hud()
 	return true
@@ -374,12 +397,28 @@ func damage_enemy(index: int) -> void:
 	hit_timer=.32
 	last_feedback="Hit"
 	if state.hp<=0:
+		var audio:Node=player.event_audio()
+		if audio!=null: audio.forget_enemy(state.node)
 		state.node.hide()
 		state.area.collision_layer=0
 		set_animation(state,false)
 		remaining-=1
+		if world_events!=null: world_events.milestone(state.node.global_position)
 		last_feedback="Cleared"
-		if remaining==0: finish("victory")
+		if sequence!=null: check_sequence(0)
+		elif remaining==0: finish("victory")
+
+func check_sequence(delta:float)->void:
+	if sequence==null or sequence.done() or outcome!="playing": return
+	var met:bool=sequence.tick(player.global_position-Vector3.UP,delta)
+	if sequence.kind=="clear": met=remaining==0
+	elif sequence.kind=="kill": met=enemies[sequence.current.slot].hp<=0
+	if not met: return
+	sequence.advance()
+	if sequence.done(): finish("victory")
+	else:
+		player.play_game_event("objective")
+		update_hud()
 
 func finish(result: String) -> void:
 	if outcome!="playing": return
@@ -391,7 +430,7 @@ func finish(result: String) -> void:
 	for state in enemies: set_animation(state,false)
 	weapon.hide()
 	player.play_game_event("objective" if result=="victory" else "failure")
-	result_label.text="AREA SECURED\nT — play again" if result=="victory" else "MISSION FAILED\nT — retry"
+	result_label.text=("MISSION COMPLETE\nT — play again" if sequence!=null else "AREA SECURED\nT — play again") if result=="victory" else "MISSION FAILED\nT — retry"
 	update_hud()
 
 func set_animation(state: Dictionary,moving: bool) -> void:
@@ -404,14 +443,188 @@ func line_clear(a: Vector3,b: Vector3) -> bool:
 	var query:=PhysicsRayQueryParameters3D.create(a,b,1,[player.get_rid()])
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 
-func move_enemy(state: Dictionary,delta: float,goal: int,foot: Vector3) -> void:
+# Evidence belongs to one zombie. A sound fixes a position once, even if the
+# player immediately turns a corner. Only new observations can move that mark.
+func reset_senses(state:Dictionary)->void:
+	var node:Node3D=state.node
+	var index:int=state.area.get_meta("action_enemy")
+	node.rotation.y=wrapf(.8+index*2.4,-PI,PI)
+	state.intent="Patrolling"
+	state.mark=node.position
+	state.memory=0.0
+	state.scan=0.0
+	state.check_in=index*.021
+	state.patrol=int(state.spawn)
+	state.previous=-1
+	state.pause=.15+.19*(index%5)
+	state.turn=index
+	state.swing=0.0
+	state.recover=0.0
+	state.stuck=0.0
+	if state.animation!=null: state.animation.speed_scale=1.0
+
+func notice(state:Dictionary,point:Vector3,seen:bool)->void:
+	state.intent="Chasing" if seen else "Investigating"
+	state.mark=point
+	# Allow enough time to walk to a distant sound at the chosen rule speed.
+	state.memory=4.0+state.node.position.distance_to(point)*1.6/enemy_movement_speed
+	state.scan=0.0
+	state.pause=0.0
+
+func make_noise(point:Vector3,radius:float)->void:
+	for state in enemies:
+		if state.hp<=0 or state.node.position.distance_squared_to(point)>radius*radius: continue
+		if state.intent!="Chasing": notice(state,point,false)
+		else: state.mark=point
+
+func sees_player(state:Dictionary,foot:Vector3)->bool:
+	var node:Node3D=state.node
+	var offset:=foot-node.position
+	if offset.length_squared()>SIGHT_RANGE*SIGHT_RANGE: return false
+	# Nearby movement is noticeable even from behind. Solid cover still works.
+	if offset.length_squared()>2.4*2.4:
+		offset.y=0
+		if node.basis.z.dot(offset.normalized())<.5: return false
+	return line_clear(node.global_position+Vector3.UP*1.48,player.global_position+Vector3.UP*.38)
+
+func listen_and_look(foot:Vector3,delta:float)->void:
+	step_timer=maxf(0.0,step_timer-delta)
+	var speed:=Vector2(player.get_real_velocity().x,player.get_real_velocity().z).length()
+	if step_timer<=0.0 and player.is_on_floor() and speed>.6:
+		var sprint:=speed>5.5
+		make_noise(foot,13.0 if sprint else 5.0)
+		step_timer=.28 if sprint else .45
+	var focus:=Vector3.ZERO
+	var priority:=0
+	for state in enemies:
+		if state.hp<=0: continue
+		state.spotted=false
+		state.check_in-=delta
+		if state.check_in<=0.0:
+			state.check_in=.18
+			if sees_player(state,foot):
+				state.spotted=state.intent!="Chasing"
+				notice(state,foot,true)
+			elif state.intent=="Chasing": state.intent="Tracking"
+		if state.intent in ["Patrolling","Searching"]: continue
+		state.memory-=delta
+		var distance:float=state.node.position.distance_to(state.mark)
+		if state.intent!="Chasing" and (state.memory<=0 or distance<.85 or state.stuck>2.0):
+			state.intent="Searching"
+			state.scan=3.4
+			state.heading=state.node.rotation.y
+			state.stuck=0.0
+			continue
+		var rank:=2 if state.intent=="Chasing" else 1
+		if rank>priority:
+			priority=rank
+			focus=state.mark
+	# Share the terrain probe budget. Other agents follow their own marks on
+	# the discovered graph. Wandering alone never expands it.
+	if priority>0: navigation.advance(focus,delta)
+
+func patrol_goal(state:Dictionary,delta:float)->int:
+	state.pause=maxf(0.0,state.pause-delta)
+	if state.pause>0: return -1
+	var node:Node3D=state.node
+	if state.patrol>=0 and node.position.distance_to(graph.get_point_position(state.patrol))<.16:
+		state.pause=.65+.23*(state.turn%5)
+		state.patrol=-1
+		return -1
+	if state.patrol<0 or state.stuck>1.5:
+		var here:=navigation.closest(node.position)
+		var adjacent:=graph.get_point_connections(here)
+		var best:=-INF
+		var home:Vector3=positions[state.spawn]
+		state.turn+=1
+		state.stuck=0.0
+		state.patrol=here
+		for i in adjacent.size():
+			var id:=int(adjacent[(i+state.turn)%adjacent.size()])
+			var d:=graph.get_point_position(id).distance_to(home)
+			var score:=-maxf(0.0,d-7.5)
+			if id==state.previous: score-=2.0
+			if score>best:
+				best=score
+				state.patrol=id
+		state.previous=here
+	return state.patrol
+
+func reset_path(state:Dictionary)->void:
+	state.path=PackedVector3Array()
+	state.goal=-1
+	state.cursor=0
+
+func follow_clue(state:Dictionary,delta:float)->void:
+	var node:Node3D=state.node
+	if state.intent=="Searching":
+		state.scan-=delta
+		node.rotation.y=state.heading+sin((3.4-state.scan)*TAU/3.4)*1.8
+		set_animation(state,false)
+		if state.scan<=0:
+			state.intent="Patrolling"
+			state.patrol=-1
+			state.previous=-1
+			reset_path(state)
+		return
+	var before:=node.position
+	var patrol:bool=state.intent=="Patrolling"
+	var goal:=patrol_goal(state,delta) if patrol else navigation.closest(state.mark)
+	if goal<0:
+		set_animation(state,false)
+		return
+	var destination:Vector3=graph.get_point_position(goal) if patrol else state.mark
+	var pace:=.43 if patrol else (1.0 if state.intent=="Chasing" else .85)
+	move_enemy(state,delta,goal,destination,pace)
+	if before.is_equal_approx(node.position): state.stuck+=delta
+	else: state.stuck=0.0
+
+func can_strike(node:Node3D,foot:Vector3)->bool:
+	return node.position.distance_to(foot)<=1.4 and line_clear(node.global_position+Vector3.UP*.9,player.global_position)
+
+func take_hit(state:Dictionary)->void:
+	health=maxi(0,health-contact_damage)
+	damage_timer=.35
+	state.attack_cd=ATTACK_INTERVAL
+	if health<=0: finish("defeat")
+
+func act_on_clue(state:Dictionary,delta:float,foot:Vector3)->void:
+	var node:Node3D=state.node
+	if state.swing>0:
+		state.swing=maxf(0,state.swing-delta)
+		if state.swing==0:
+			# Commit to the direction at wind-up. Check reach and cover again
+			# at the extension of the hands, so a sidestep or retreat works.
+			var offset:=foot-node.position
+			offset.y=0
+			state.recover=.28
+			state.attack_cd=ATTACK_INTERVAL
+			if (offset.length_squared()<.01 or node.basis.z.dot(offset.normalized())>.55) and can_strike(node,foot):
+				take_hit(state)
+		return
+	if state.recover>0:
+		state.recover=maxf(0,state.recover-delta)
+		return
+	if state.attack_cd<=0 and can_strike(node,foot):
+		var offset:=foot-node.position
+		node.rotation.y=atan2(offset.x,offset.z)
+		state.swing=WINDUP
+		var clip:AnimationPlayer=state.animation
+		if clip!=null and clip.has_animation("ZombieAttack"):
+			clip.play("ZombieAttack",.08,.65/WINDUP)
+			clip.seek(.55,true)
+		return
+	follow_clue(state,delta)
+
+func move_enemy(state: Dictionary,delta: float,goal: int,foot: Vector3,pace:=1.0) -> void:
 	var node: Node3D=state.node
 	var distance:=node.position.distance_to(foot)
-	if distance<1.12:
+	var stride:=enemy_movement_speed*pace*delta
+	if (not senses and distance<1.12) or (senses and state.intent=="Chasing" and distance<1.12 and can_strike(node,foot)):
 		set_animation(state,false)
 		return
 	var target: Vector3
-	if distance<=3.0 and absf(foot.y-node.position.y)<.8 and line_clear(node.global_position+Vector3.UP*.9,player.global_position) and navigation.safe_step(node.position,node.position.move_toward(foot,enemy_movement_speed*delta)):
+	if distance<=3.0 and absf(foot.y-node.position.y)<.8 and line_clear(node.global_position+Vector3.UP*.9,foot+Vector3.UP) and navigation.safe_step(node.position,node.position.move_toward(foot,stride)):
 		target=foot
 		state.path=PackedVector3Array()
 		state.cursor=0
@@ -438,8 +651,10 @@ func move_enemy(state: Dictionary,delta: float,goal: int,foot: Vector3) -> void:
 			return
 	var diff:=target-node.position
 	var flat:=Vector3(diff.x,0,diff.z)
-	if flat.length_squared()>.001: node.rotation.y=atan2(flat.x,flat.z)
-	var next:=node.position.move_toward(target,enemy_movement_speed*delta)
+	if flat.length_squared()>.001:
+		var heading:=atan2(flat.x,flat.z)
+		node.rotation.y=rotate_toward(node.rotation.y,heading,delta*5.0) if senses else heading
+	var next:=node.position.move_toward(target,stride)
 	# Avoid pushing through each other in narrow passages. No physics bodies
 	# or dynamic navigation rebuilds are necessary for the bounded encounter.
 	for other in enemies:
@@ -456,12 +671,16 @@ func advance(delta: float,is_active: bool) -> void:
 	var was_active:=active
 	active=is_active
 	if not active:
+		if world_events!=null: world_events.pause_devices()
 		shot_requested=false
-		for state in enemies: set_animation(state,false)
+		for state in enemies:
+			if senses and state.animation!=null: state.animation.speed_scale=0.0
+			else: set_animation(state,false)
 		if was_active:
 			player.stop_enemy_audio()
 			update_hud()
 		return
+	if world_events!=null: world_events.tick(delta)
 	cooldown=maxf(0.0,cooldown-delta)
 	hit_timer=maxf(0.0,hit_timer-delta)
 	damage_timer=maxf(0.0,damage_timer-delta)
@@ -487,21 +706,30 @@ func advance(delta: float,is_active: bool) -> void:
 			health=mini(health_limit,health+HEALTH_PICKUP)
 			pickup.hide()
 			player.play_game_event("pickup")
-	var goal:=navigation.advance(foot,delta)
+	check_sequence(delta)
+	if outcome!="playing": return
+	var goal:=-1
+	if senses: listen_and_look(foot,delta)
+	else: goal=navigation.advance(foot,delta)
 	var audio:Node=player.event_audio()
+	if audio!=null: audio.begin_enemy_frame(delta)
 	for state in enemies:
 		if int(state.hp)<=0: continue
 		state.attack_cd=maxf(0.0,float(state.attack_cd)-delta)
-		move_enemy(state,delta,goal,foot)
-		var node: Node3D=state.node
-		if audio!=null: audio.tick_enemy(node,player,delta)
-		if float(state.attack_cd)<=0.0 and node.position.distance_to(foot)<=1.4 and line_clear(node.global_position+Vector3.UP*.9,player.global_position):
-			health=maxi(0,health-contact_damage)
-			damage_timer=.35
-			state.attack_cd=ATTACK_INTERVAL
-			if health<=0:
-				finish("defeat")
-				return
+		var node:Node3D=state.node
+		var before:=node.global_position
+		var swinging:bool=senses and state.swing>0
+		if senses:
+			if not was_active and state.animation!=null: state.animation.speed_scale=1.0
+			act_on_clue(state,delta,foot)
+		else:
+			move_enemy(state,delta,goal,foot)
+			if state.attack_cd<=0 and can_strike(node,foot): take_hit(state)
+		if outcome!="playing": return
+		if audio!=null:
+			var alert:bool=senses and state.spotted
+			var windup:bool=senses and not swinging and state.swing>0
+			audio.tick_enemy(node,player,delta,before.distance_to(node.global_position),alert,windup)
 	hud_timer+=delta
 	if not was_active or hud_timer>=.06:
 		hud_timer=0.0
@@ -510,18 +738,32 @@ func advance(delta: float,is_active: bool) -> void:
 func update_hud() -> void:
 	if not is_instance_valid(objective_label): return
 	objective_label.text="CLEAR THE AREA  ·  %d / %d remaining"%[remaining,enemies.size()]
+	var status:=""
 	var closest:=Vector3.ZERO
 	var distance:=INF
 	for state in enemies:
 		if int(state.hp)<=0: continue
 		var offset: Vector3=state.node.position-player.global_position
 		var d:=offset.length()
-		if d<distance: distance=d;closest=offset
+		if d<distance:
+			distance=d
+			closest=offset
+			if senses: status="Dodge!" if state.swing>0 else str(state.intent)
 	if remaining>0:
 		var local:=player.global_basis.inverse()*Vector3(closest.x,0,closest.z).normalized()
 		var arrow:="↑" if local.z<-.6 else ("↓" if local.z>.6 else ("→" if local.x>0 else "←"))
 		direction_label.text="Nearest threat %s  ·  %d m"%[arrow,roundi(distance)]
+		if senses:
+			direction_label.text+="  ·  "+status
+			direction_label.modulate=Color("#ff9e7a") if status=="Dodge!" else Color.WHITE
 	else: direction_label.text="All clear"
+	if sequence!=null:
+		objective_label.text=sequence.heading()
+		if not sequence.done():
+			var hint:String=sequence.hint(player)
+			if sequence.kind=="kill": hint=sequence.guide_to(player,enemies[sequence.current.slot].node.global_position)
+			if sequence.kind=="clear": hint="%d remaining"%remaining
+			if not hint.is_empty(): objective_label.text+="  ·  "+hint
 	if not active and outcome=="playing": direction_label.text+="  ·  Click to resume"
 	health_label.text="HEALTH  %d"%health
 	health_bar.value=health

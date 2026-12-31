@@ -28,6 +28,9 @@ func run()->void:
 	var args:=OS.get_cmdline_user_args()
 	var fixture:="res://fixtures/studio-neutral-anchors.zip" if args.is_empty() else args[0]
 	var app:Node=load("res://main.tscn").instantiate()
+	# Do not read or overwrite the developer’s saved settings.
+	var prefix:="user://map_size_navigation-"+str(Time.get_ticks_usec())
+	app.asset_choices.path=prefix+"-asset_choices.cfg"
 	root.add_child(app)
 	root.size=Vector2i(1280,720)
 	await settle()
@@ -51,12 +54,14 @@ func run()->void:
 	var audio:Dictionary=app.audio_config.duplicate(true)
 	var rules:Dictionary=app.mode_rules.duplicate(true)
 	check(app.map_size_button.text=="Map Size & Height" and app.map_size_button.visible,"dedicated entry visible in Free Play")
-	var nav:Array=[app.map_size_button,app.asset_button,app.rules_button,app.environment_button,app.audio_button,app.graphics_button,app.resume_button]
+	var nav:Array=[app.resume_button,app.rules_button,app.map_size_button,app.tools_button,app.graphics_button]
 	check(fit(nav,root.get_visible_rect()) and root.get_visible_rect().encloses(app.navigation.get_global_rect()),"full menu fits logical viewport")
 	root.content_scale_size=Vector2i(1024,576)
 	root.size=Vector2i(1024,576)
 	await settle()
-	check(fit(nav,root.get_visible_rect()) and root.get_visible_rect().encloses(app.navigation.get_global_rect()),"menu fits compact window")
+	app.tools_button.pressed.emit()
+	await settle()
+	check(fit(nav+[app.asset_button,app.environment_button,app.audio_button],root.get_visible_rect()) and root.get_visible_rect().encloses(app.navigation.get_global_rect()) and root.get_visible_rect().encloses(app.world_tools.get_global_rect()),"menu fits compact window")
 	app.map_size_button.pressed.emit()
 	await settle()
 	var editor:Control=app.asset_panel
@@ -127,5 +132,6 @@ func run()->void:
 	flat.configure(Vector2(1000,500),1.0,0.0,1.0)
 	check(not flat.height_input.editable and not flat.size_input.editable and "Flat terrain" in flat.relief_label.text,"flat max-size world explains disabled controls")
 	app.close_asset_panel()
+	DirAccess.remove_absolute(prefix+"-asset_choices.cfg")
 	print("R58 MAP SIZE NAVIGATION: ",checks-errors,"/",checks," passed")
 	quit(errors)

@@ -35,7 +35,7 @@
     try { input.click(); } catch { finish(false, 'File picker unavailable.'); }
   };
   // Model import in Asset Pack Studio. Files are read locally, one at a time.
-  window.hannesPickPackModels = callback => {
+  window.hannesPickPackModels = (callback, single = false) => {
     if (packPickerOpen) {
       callback('error', 'A file picker is already open.', null);
       callback('done', '', null);
@@ -43,7 +43,7 @@
     }
     packPickerOpen = true;
     const input = document.createElement('input');
-    input.type = 'file'; input.accept = '.glb'; input.multiple = true; input.hidden = true;
+    input.type = 'file'; input.accept = '.glb'; input.multiple = !single; input.hidden = true;
     document.body.append(input);
     let done = false;
     const finish = message => {
@@ -56,7 +56,8 @@
     input.addEventListener('change', async () => {
       const files = Array.from(input.files || []);
       if (!files.length) return finish('Model import cancelled.');
-      if (files.length > 16) return finish('Choose at most 16 models.');
+      if (single && files.length !== 1) return finish('Choose one replacement GLB.');
+      if (files.length > 128) return finish('Choose at most 128 models.');
       if (files.reduce((sum, file) => sum + file.size, 0) > 8 * 1024 * 1024) return finish('Selected files exceed the 8 MiB model budget.');
       try {
         for (const file of files) {

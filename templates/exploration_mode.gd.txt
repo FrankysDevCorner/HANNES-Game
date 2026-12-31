@@ -1,6 +1,8 @@
 extends Node3D
 ## An independent, relaxed terrain survey. The four station coordinates
 ## and the sampled map are embedded; no editor or network is needed.
+var world_events:RefCounted
+var sequence:RefCounted
 @export var mission: Dictionary={}
 @export var marker_mesh: ArrayMesh
 const RANGE:=2.1
@@ -27,6 +29,7 @@ var altitude_label: Label
 var map_overlay: Panel
 var map_panel: Panel
 var map_frame: Panel
+var goal_marker:Panel
 var map_texture: TextureRect
 var map_markers: Array[Panel]=[]
 var player_marker: Panel
@@ -50,7 +53,13 @@ func _ready() -> void:
 	for i in indices.size():
 		if indices[i]<=0 or indices[i]>=positions.size(): return
 		create_station(i,indices[i],names[i])
+	if mission.has("objectives"):
+		sequence=load("res://scripts/mission_sequence.gd").new()
+		sequence.setup(self,mission,guidance_enabled)
 	create_hud()
+	if mission.get("rules",{}).has("events"):
+		world_events=load("res://scripts/world_events.gd").new()
+		world_events.setup(self,"exploration")
 	ready_ok=true
 	restart()
 
@@ -196,6 +205,11 @@ func create_map(content: Control) -> void:
 	map_texture.size=terrain_size*fit
 	map_texture.position=(map_frame.size-map_texture.size)*.5
 	map_frame.add_child(map_texture)
+	if sequence!=null:
+		goal_marker=Panel.new()
+		goal_marker.size=Vector2(38,38)
+		goal_marker.add_theme_stylebox_override("panel",panel_style(Color.TRANSPARENT,19,Color.WHITE,3))
+		map_frame.add_child(goal_marker)
 	for site in sites:
 		var dot:=Panel.new()
 		dot.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -246,6 +260,8 @@ func map_point(pos: Vector3) -> Vector2:
 
 func restart() -> void:
 	if not ready_ok: return
+	if world_events!=null: world_events.restart()
+	if sequence!=null: sequence.restart()
 	surveyed=0
 	complete=false
 	survey_requested=false
@@ -265,6 +281,7 @@ func restart() -> void:
 	update_hud()
 
 func stop() -> void:
+	if world_events!=null: world_events.restore()
 	if not ready_ok: return
 	set_map_open(false)
 	ready_ok=false
@@ -284,6 +301,9 @@ func set_map_open(value: bool) -> void:
 	update_hud()
 
 func _input(event: InputEvent) -> void:
+	if ready_ok and world_events!=null and not complete and not map_open and world_events.try_device(event):
+		get_viewport().set_input_as_handled()
+		return
 	if not ready_ok or not event is InputEventKey or not event.pressed or event.echo: return
 	if event.keycode==KEY_M or (map_open and event.keycode==KEY_ESCAPE):
 		set_map_open(not map_open)
@@ -297,9 +317,12 @@ func _input(event: InputEvent) -> void:
 
 func _physics_process(delta: float) -> void:
 	if not ready_ok: return
+	if world_events!=null and not complete and not map_open and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED: world_events.tick(delta)
+	elif world_events!=null: world_events.pause_devices()
 	if survey_requested:
 		survey_requested=false
 		if not map_open and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED: record_nearby()
+	if not map_open and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED: tick_sequence(delta)
 	feedback_time=maxf(0.0,feedback_time-delta)
 	hud_timer+=delta
 	if hud_timer>=.12:
@@ -321,9 +344,36 @@ func nearest_site(max_dist: float=INF,unvisited_only: bool=true) -> Dictionary:
 			picked=site
 	return picked
 
+func tick_sequence(delta:float)->void:
+	if sequence==null or complete or map_open: return
+	if sequence.tick(feet(),delta):
+		player.play_game_event("objective")
+		next_goal()
+
+func next_goal()->void:
+	sequence.advance()
+	complete=sequence.done()
+	if complete: feedback="Mission complete — free exploration"
+	else: feedback="Step complete"
+	feedback_time=1.5
+	update_hud()
+	update_map()
+
 func record_nearby() -> bool:
 	if not ready_ok or map_open: return false
 	var site:=nearest_site(RANGE)
+	if sequence!=null and not complete:
+		if sequence.kind!="record":
+			feedback="Follow the current objective first"
+			feedback_time=1.5
+			update_hud()
+			return false
+		site=sites[sequence.current.slot]
+		if feet().distance_to(site.node.global_position)>RANGE:
+			feedback="Find station %02d first"%(sequence.current.slot+1)
+			feedback_time=1.5
+			update_hud()
+			return false
 	if site.is_empty():
 		feedback="Already recorded" if not nearest_site(RANGE,false).is_empty() else "Move closer to a survey station"
 		feedback_time=2.0
@@ -331,11 +381,15 @@ func record_nearby() -> bool:
 		return false
 	site.visited=true
 	surveyed+=1
+	if world_events!=null: world_events.milestone(site.node.global_position)
 	player.play_game_event("objective")
 	refresh_station(site)
 	feedback="Recorded: %s"%site.name
 	feedback_time=2.5
-	complete=surveyed==sites.size()
+	if sequence!=null and not complete:
+		next_goal()
+		return true
+	complete=complete or surveyed==sites.size()
 	if complete: feedback="Survey complete — free exploration"
 	update_hud()
 	update_map()
@@ -349,6 +403,9 @@ func compass(target: Vector3) -> String:
 
 func update_map() -> void:
 	if not is_instance_valid(map_texture): return
+	if goal_marker!=null:
+		goal_marker.visible=not sequence.done()
+		goal_marker.position=map_point(sequence.target)-goal_marker.size*.5
 	journal_title.text="Survey journal  %d/%d"%[surveyed,sites.size()]
 	for i in sites.size():
 		var site: Dictionary=sites[i]
@@ -370,4 +427,10 @@ func update_hud() -> void:
 	var prompt:=""
 	if feedback_time>0.0: prompt=feedback
 	elif not nearest_site(RANGE).is_empty(): prompt="E — record survey station"
+	if sequence!=null:
+		objective_label.text=sequence.heading() if not complete else "MISSION COMPLETE  ·  FREE EXPLORATION"
+		if not complete:
+			direction_label.text=sequence.hint(player)
+			if feedback_time<=0:
+				prompt="E — record survey station" if sequence.kind=="record" and feet().distance_to(sequence.target)<=RANGE else ""
 	prompt_label.text=prompt
