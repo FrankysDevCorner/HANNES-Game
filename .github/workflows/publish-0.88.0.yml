@@ -1,0 +1,102 @@
+name: Publish HANNES-Game 0.88.0
+on:
+  push:
+    branches: ['publish/v0.88.0']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'FrankysDevCorner/HANNES-Game' && github.ref == 'refs/heads/publish/v0.88.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1803cb9d400b23fba8e6f5058621ed98fbbe605d
+          persist-credentials: false
+      - name: Build from the reviewed commit and compare every packaged file
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "1803cb9d400b23fba8e6f5058621ed98fbbe605d"
+          cat > "$RUNNER_TEMP/package.py" <<'PYTHON'
+          from pathlib import Path
+          import tempfile,hashlib,zipfile,subprocess,sys
+          root=Path(sys.argv[1]).resolve()
+          version=sys.argv[2]
+          dist=Path(sys.argv[3]).resolve()
+          dist.mkdir(exist_ok=True,parents=True)
+          base='HANNES-Game-v0.88.0' if version=='0.88.0' else 'HANNES-v1.10.1'
+          files=subprocess.check_output(['git','-C',root,'ls-files','-z']).decode().strip('\0').split('\0')
+          archives=[]
+          def create(name,folder,paths,prefix=''):
+           archive=dist/name
+           content=hashlib.sha256()
+           with zipfile.ZipFile(archive,'w') as z:
+            for n in sorted(paths):
+             assert not n.startswith(('.git/','/')) and '..' not in Path(n).parts
+             info=zipfile.ZipInfo(prefix+n,(2027,1,1,0,0,0))
+             info.external_attr=0o100644<<16
+             info.create_system=3
+             z.writestr(info,(folder/n).read_bytes(),zipfile.ZIP_DEFLATED,7)
+           with zipfile.ZipFile(archive) as z:
+            assert z.testzip()==None and len(z.namelist())==len(paths)
+            for n in sorted(paths):
+             data=z.read(prefix+n)
+             assert data==(folder/n).read_bytes()
+             content.update((prefix+n).encode()+b'\0'+hashlib.sha256(data).digest())
+           print(name,len(paths),content.hexdigest())
+           archives.append(archive)
+          if version=='0.88.0':
+           assert len(files)==796 and 'web-runtime/runtime.json' in files
+           create(base+'.zip',root,files,'game/')
+          else:
+           assert len(files)==999
+           create(base+'-Developer.zip',root,files,'HANNES-Studio/')
+           for kind,suffix,count in [('user','User',901),('itch','itch',865)]:
+            with tempfile.TemporaryDirectory() as tmp:
+             temp=Path(tmp)
+             target=temp/kind
+             subprocess.run([sys.executable,'-B',root/'tools/package_distribution.py',kind,temp/'stage.zip'],check=True)
+             with zipfile.ZipFile(temp/'stage.zip') as z:
+              assert len(z.namelist())==count
+              z.extractall(target)
+              create(base+'-'+suffix+'.zip',target,z.namelist(),'HANNES-Studio/' if kind=='user' else '')
+          (dist/(base+'-SHA256SUMS.txt')).write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in archives))
+          PYTHON
+          python3 -B "$RUNNER_TEMP/package.py" . 0.88.0 "$RUNNER_TEMP/dist" | tee "$RUNNER_TEMP/built"
+          grep '^HANNES-' "$RUNNER_TEMP/built" > "$RUNNER_TEMP/actual"
+          cat > "$RUNNER_TEMP/expected" <<'MANIFEST'
+          HANNES-Game-v0.88.0.zip 796 7fe2dfb90e7f893b997cc9b5ccdc5c43dd7a2504324e75c0bd1f4f09d3cddf3c
+          MANIFEST
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          cd "$RUNNER_TEMP/dist"
+          sha256sum --check HANNES-Game-v0.88.0-SHA256SUMS.txt
+          cat > "$RUNNER_TEMP/notes.md" <<'RELEASE'
+          **Create. Play. Own.**
+
+          Explore six original **low-poly asset packs** in six playable worlds. Walk through a mossy outpost in Deadwood, then open Sunny Shores to see the same hills covered in palms. All six example worlds include their own models and settings. Open one in [HANNES Studio](https://github.com/FrankysDevCorner/HANNES/releases) or build a world from your own terrain.
+
+          ## Highlights since 0.60.0
+
+          - **Preview assets in place.** Press F2 in Free Play. Hover over a model or vegetation category, drag to rotate, scroll to zoom and browse variants. Change the pack to preview the landscape before applying.
+          - **Six original themes.** Ember Vale, Frost Relay, Deadwood, Rust County, Sunny Shores and Signal Ridge each cover 117 static slots. Characters, default buildings, bridges and interactive objects follow the chosen design. Import your own static GLBs to build a pack.
+          - **Design a mission.** Try Signal Ridge, set up a shuttle pickup or edit the objectives in the other modes. Use World Events to connect a generator to a gate, turn on a lamp or roll in fog when a player enters a zone.
+          - **Take it into Godot.** Save a portable Game World or export a standalone Godot 4.8 project with the active mission.
+
+          ## Install or upgrade
+
+          1. Download **HANNES-Game-v0.88.0.zip** from the release assets. Save your existing worlds, export edited packs and move the old game folder outside Studio.
+          2. Extract the ZIP inside your local Studio folder. Check for `HANNES-Studio/game/web-runtime/runtime.json`.
+          3. Start Studio locally and check **Project → HANNES Settings → Game**. Use **Project → Open Game World…** to open `game/docs/examples/worlds/Deadwood.hannesworld`. For your own map, select a terrain output and click **Play World**.
+
+          Use Studio 1.10.1 for the updated Play World controls. Studio 1.10.0 is also compatible. The hosted Studio demo runs separately. Dense vegetation can take a moment to refresh. Older worlds that used the built-in catalog may look different with the new models.
+
+          [Game source and guide](https://github.com/FrankysDevCorner/HANNES-Game) · [Studio source](https://github.com/FrankysDevCorner/HANNES) · [Report an issue](https://github.com/FrankysDevCorner/HANNES-Game/issues)
+          RELEASE
+      - name: Publish v0.88.0 with verified ZIPs and SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/FrankysDevCorner/HANNES-Game/commits/main --jq .sha)" = "1803cb9d400b23fba8e6f5058621ed98fbbe605d"
+          gh release create v0.88.0 --repo FrankysDevCorner/HANNES-Game --target 1803cb9d400b23fba8e6f5058621ed98fbbe605d --title 'HANNES Game 0.88.0 · Low-poly worlds · Early Access' --prerelease --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/dist/"*
