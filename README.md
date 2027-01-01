@@ -4,12 +4,20 @@
 
 Turn a HANNES Studio terrain into a playable world in your browser. Try a mission, change the scenery and take the result into Godot as an independent project. The download includes the ready-to-run browser module, source code, six original **low-poly** asset packs and six example worlds.
 
+> [!IMPORTANT]
+> **All HANNES Game files belong in one folder named `game` (lowercase), directly inside your Studio folder.** The release ZIP already contains this folder. GitHub’s source archive and a Git clone need one extra step.
+
 ## Install locally
 
-1. Extract [HANNES Studio 1.10.1](https://github.com/FrankysDevCorner/HANNES/releases). Studio 1.10.0 is also compatible.
-2. Download **HANNES-Game-v0.88.0.zip** from [Game releases](https://github.com/FrankysDevCorner/HANNES-Game/releases). When upgrading, save your worlds and export edited packs first. Move your old `game` folder somewhere safe outside Studio.
-3. Extract the Game ZIP inside `HANNES-Studio/`. Check for `HANNES-Studio/game/web-runtime/runtime.json`. If you see `game/game/`, move the inner folder up one level.
-4. Start Studio with its local launcher. Reload the page after an update. Check **Project → HANNES Settings → Game → Enable HANNES Game**.
+1. Extract [HANNES Studio 1.10.1](https://github.com/FrankysDevCorner/HANNES/releases). Open the folder containing Studio’s `index.html`. Studio 1.10.0 is also compatible.
+2. If upgrading, save your worlds, export edited packs and move the old `game` folder somewhere safe outside Studio.
+3. Choose the instructions for your download.
+
+   - **[HANNES-Game-v0.88.0.zip](https://github.com/FrankysDevCorner/HANNES-Game/releases/download/v0.88.0/HANNES-Game-v0.88.0.zip) (recommended)** — Extract it directly into the Studio folder. If you already extracted it elsewhere, move the entire `game` folder next to Studio’s `index.html`.
+   - **GitHub Code → Download ZIP, Source code or Git clone** — Rename the folder containing `project.godot` to `game` and move it next to Studio’s `index.html`. Keep all files and subfolders together.
+
+4. Check that `HANNES-Studio/game/web-runtime/runtime.json` exists. If you see `game/game/` or `game/HANNES-Game-main/`, move the contents of the inner folder up one level.
+5. Start Studio with its local launcher. Reload the page after an update. Check **Project → HANNES Settings → Game → Enable HANNES Game**.
 
 ## Walk through your first world
 
